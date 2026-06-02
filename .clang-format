@@ -1,0 +1,4 @@
+# Experimental bare-metal / RTOS firmware. The umbrella's hosted-C++ format
+# rules don't fit hand-aligned MMIO register code, vector tables, or linker
+# glue, so leave these files formatted as written.
+DisableFormat: true

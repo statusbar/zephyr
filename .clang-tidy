@@ -1,0 +1,6 @@
+# Experimental bare-metal / RTOS firmware for the NUCLEO-H753ZI. This code
+# targets a freestanding Cortex-M7 (and later Zephyr), not the hosted C++23
+# style the rest of the umbrella uses: MMIO register access requires
+# integer-to-pointer casts, C `void` argument lists, and <stdint.h>. The
+# project-wide clang-tidy checks do not apply here, so disable them.
+Checks: '-*'
