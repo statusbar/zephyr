@@ -1,0 +1,19 @@
+# Build output / firmware artifacts
+build/
+build-*/
+*.elf
+*.bin
+*.hex
+*.map
+*.lst
+*.o
+*.d
+*.su
+
+# Zephyr / west workspace
+.west/
+twister-out*/
+
+# Editor / OS cruft
+.cache/
+compile_commands.json
