@@ -41,5 +41,5 @@ cat <<EOF
   source $VENV/bin/activate
   cd $WS
   west build -b nucleo_h753zi zephyr/samples/basic/blinky
-  west flash
+  west flash -r openocd
 EOF
