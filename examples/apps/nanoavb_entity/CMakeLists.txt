@@ -1,0 +1,64 @@
+# Copyright 2026 Jeff Koftinoff <jeff.koftinoff@statusbar.com>
+# SPDX-License-Identifier: MIT
+#
+# A minimal AVB entity on Zephyr: the nanoavb components, the gPTP slave port
+# and the MessageReactor from statusbar core and avb. Where core's way of doing
+# something depends on the platform (the clock, StopToken's waker,
+# RawnetContext, the critical section and the 64-bit atomics a Cortex-M3/M4/M7
+# does not have), statusbar-zephyr-platform.cmake picks the Zephyr choice and
+# core's statusbar_platform_sources() names the files those choices compile.
+#
+# STATUSBAR_CORE and STATUSBAR_AVB default to this repository's place in the
+# statusbar tree; name other checkouts with west build ... --
+# -DSTATUSBAR_CORE=<core> -DSTATUSBAR_AVB=<avb>
+
+cmake_minimum_required(VERSION 3.20.0)
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(nanoavb_entity LANGUAGES CXX)
+
+get_filename_component(default_core
+                       "${CMAKE_CURRENT_SOURCE_DIR}/../../../../core" ABSOLUTE)
+get_filename_component(default_avb
+                       "${CMAKE_CURRENT_SOURCE_DIR}/../../../../avb" ABSOLUTE)
+set(STATUSBAR_CORE
+    "${default_core}"
+    CACHE PATH "statusbar core checkout")
+set(STATUSBAR_AVB
+    "${default_avb}"
+    CACHE PATH "statusbar avb checkout")
+
+target_include_directories(app PRIVATE ${STATUSBAR_CORE} ${STATUSBAR_AVB})
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../statusbar-zephyr-platform.cmake)
+include(${STATUSBAR_CORE}/cmake/platform_choices.cmake)
+statusbar_platform_sources(${STATUSBAR_CORE} platform_sources)
+
+set(core ${STATUSBAR_CORE}/statusbar)
+target_sources(
+  app
+  PRIVATE src/main.cpp
+          ${platform_sources}
+          ${core}/buffer/buffer_error.cpp
+          ${core}/ieee/ieee_ethernet.cpp
+          ${core}/itc/itc_atomic_triple_buffer_base.cpp
+          ${core}/net/net_error.cpp
+          ${core}/net/net_message_reactor.cpp
+          ${core}/tsn/tsn_clock_identity.cpp
+          ${core}/tsn/tsn_error.cpp
+          ${core}/tsn/tsn_stream_id.cpp)
+
+# The avb modules the entity is made of, whole: the linker keeps only what the
+# entity reaches. Tools, tests and examples are left out, and so are the few
+# files that are Linux-only by nature (listed below with why).
+set(avb_excluded # SHA-256 from the statusbar crypto repository, for a model's
+                 # fingerprint
+    nanoavb_aem_fingerprint.cpp)
+foreach(module atdecc gptp nanoavb srp)
+  file(GLOB module_sources ${STATUSBAR_AVB}/statusbar/${module}/*.cpp)
+  list(FILTER module_sources EXCLUDE REGEX
+       "_(test|tool|functional_test|example|bench|fuzzer)\\.cpp$")
+  foreach(excluded ${avb_excluded})
+    list(FILTER module_sources EXCLUDE REGEX "/${excluded}$")
+  endforeach()
+  target_sources(app PRIVATE ${module_sources})
+endforeach()
