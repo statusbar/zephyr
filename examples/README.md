@@ -79,14 +79,14 @@ tio /dev/ttyACM0     # tap RESET — prints a serialize/deserialize round-trip
         ${STATUSBAR_DIR}/zephyr/examples/apps/nanoavb_entity
   ```
 
-  For nucleo_h753zi: 632,516 B flash and 114,724 B RAM, plus the 64 KB malloc
-  arena its `prj.conf` sets; 520,284 B flash with
-  `CONFIG_CPP_EXCEPTIONS=n` and `CONFIG_CPP_RTTI=n`. On QEMU's mps2/an385 it
-  sends ADP, MSRP, MVRP and Pdelay_Req (a QEMU build needs
-  `CONFIG_ETH_DRIVER=y`, `CONFIG_SLIP=n` and `CONFIG_TEST_RANDOM_GENERATOR=y`
-  beside `prj.conf`). About 249 KB of the flash
-  is the standard library's formatting, locale and float conversion code that
-  the statusbar sources' `std::print` and `std::println` calls pull in.
+  The preset compiles statusbar's logging out (`STATUSBAR_LOGGING=OFF`). For
+  nucleo_h753zi: 295,752 B flash and 110,372 B RAM, plus the 64 KB malloc
+  arena its `prj.conf` sets; 221,304 B flash with `CONFIG_CPP_EXCEPTIONS=n`
+  and `CONFIG_CPP_RTTI=n`. With `-DSTATUSBAR_LOGGING=ON`, 632,512 B flash and
+  114,788 B RAM: the logger's formatting brings in the standard library's
+  formatting, locale and float conversion code. On QEMU's mps2/an385 it sends
+  ADP, MSRP, MVRP and Pdelay_Req (a QEMU build needs `CONFIG_ETH_DRIVER=y`,
+  `CONFIG_SLIP=n` and `CONFIG_TEST_RANDOM_GENERATOR=y` beside `prj.conf`).
 
 ## Platform choices
 
@@ -97,6 +97,9 @@ atomics), a CMake option picks the source file: see core's
 choices; an application includes it, then core's
 `cmake/platform_choices.cmake`, and compiles the files
 `statusbar_platform_sources()` names (see `apps/nanoavb_entity/CMakeLists.txt`).
+The preset also sets `STATUSBAR_LOGGING=OFF`; the application includes core's
+`cmake/logging.cmake` and writes the header that carries it with
+`statusbar_logging_config_header()`.
 
 ## Notes
 

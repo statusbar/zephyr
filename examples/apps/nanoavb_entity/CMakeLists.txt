@@ -6,7 +6,9 @@
 # something depends on the platform (the clock, StopToken's waker,
 # RawnetContext, the critical section and the 64-bit atomics a Cortex-M3/M4/M7
 # does not have), statusbar-zephyr-platform.cmake picks the Zephyr choice and
-# core's statusbar_platform_sources() names the files those choices compile.
+# core's statusbar_platform_sources() names the files those choices compile. The
+# preset also compiles logging out (STATUSBAR_LOGGING=OFF), and core's
+# statusbar_logging_config_header() writes the header that carries it.
 #
 # STATUSBAR_CORE and STATUSBAR_AVB default to this repository's place in the
 # statusbar tree; name other checkouts with west build ... --
@@ -32,6 +34,10 @@ target_include_directories(app PRIVATE ${STATUSBAR_CORE} ${STATUSBAR_AVB})
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../statusbar-zephyr-platform.cmake)
 include(${STATUSBAR_CORE}/cmake/platform_choices.cmake)
 statusbar_platform_sources(${STATUSBAR_CORE} platform_sources)
+include(${STATUSBAR_CORE}/cmake/logging.cmake)
+statusbar_logging_config_header(${CMAKE_CURRENT_BINARY_DIR}/statusbar-generated)
+target_include_directories(
+  app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/statusbar-generated)
 
 set(core ${STATUSBAR_CORE}/statusbar)
 target_sources(
