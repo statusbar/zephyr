@@ -3,9 +3,9 @@
 //
 // Slim variant of ieee_demo: parse Ethernet frames with the statusbar `ieee`
 // module, but format MAC addresses by hand (printk %02x) rather than via
-// ieee::to_string(). to_string() uses std::format, which alone drags ~330 KB
-// of Ryu float tables + locale into the image; avoiding it lets --gc-sections
-// drop all of it.
+// ieee::to_string(). to_string() once used std::format, which dragged about
+// 330 KB of float tables and locale code into ieee_demo; it now formats with
+// core's heap-free fmt, and the two images differ by about 1 KB.
 
 #include <zephyr/kernel.h>
 

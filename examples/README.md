@@ -74,15 +74,34 @@ paths: `west build ... -- -DSTATUSBAR_CORE=<core> -DSTATUSBAR_AVB=<avb>`.
 
 | App | What it does |
 |---|---|
-| `apps/status_buffer/` | Serializes and parses a small header with the `status` and `buffer` modules (`std::expected`, `std::error_code`, `std::string` via full libstdc++, ~44 KB flash). Shows desktop C++23 code building for Zephyr unchanged. |
-| `apps/sm_demo/` | Runs the `sm` compile-time state machine engine (header only) as a traffic light, the desktop `sm_traffic_light` example on an explicit time point (~27 KB flash). |
+| `apps/status_buffer/` | Serializes and parses a small header with the `status` and `buffer` modules (`std::expected`, `std::error_code`, `std::string` via full libstdc++). Shows desktop C++23 code building for Zephyr unchanged. |
+| `apps/sm_demo/` | Runs the `sm` compile-time state machine engine (header only) as a traffic light, the desktop `sm_traffic_light` example on an explicit time point. |
 | `apps/ieee_demo/` | Parses a plain and a VLAN-tagged Ethernet frame with the `ieee` module and prints the fields, MACs formatted with `ieee::to_string()`. |
-| `apps/ieee_slim/` | The same as `ieee_demo` with MACs formatted by hand, so `std::format` and its float tables and locale code (~330 KB) drop out of the image. |
+| `apps/ieee_slim/` | The same as `ieee_demo` with MACs formatted by hand with `printk`. `ieee::to_string()` once pulled in `std::format`, which made this variant about 330 KB smaller; it now formats with core's heap-free `fmt`, and the two images differ by about 1 KB. |
 | `apps/l2_sniffer/` | Receives raw frames on an `AF_PACKET`/`SOCK_RAW` socket (no IP stack, no gPTP) and prints source, destination, ethertype and VLAN, parsed by `ieee`. |
 | `apps/l2_ts_sniffer/` | Captures frames through Zephyr's promiscuous `net_pkt` API and prints each one's hardware RX timestamp from the STM32H7 MAC's IEEE 1588 clock, with the frame parsed by `ieee`. |
 | `apps/l2_tx_gptp/` | Sends a hand-built 802.1AS two-step Sync once a second and prints the MAC's hardware TX timestamp. It uses Zephyr only, no statusbar code. |
 | `apps/eth_port_demo/` | Drives core's `net::ZephyrEthPort` through the generic `EthernetPort` helpers: sends a VLAN-tagged AVTP test frame once a second with `send_frame()` and prints each received frame and its timestamp from `rx_guard()`. |
 | `apps/nanoavb_entity/` | A minimal AVB entity (below). |
+
+### Footprint
+
+What `west build` reports for nucleo_h753zi, built on 2026-12-05 from the
+mains of core, avb and this repository with Zephyr 4.5.0 and Zephyr SDK
+1.0.1. `setup.sh` takes whatever Zephyr and SDK are current, so expect
+small differences.
+
+| App | Flash | RAM |
+|---|---:|---:|
+| `sm_demo` | 28,952 B | 11,648 B |
+| `ieee_slim` | 45,440 B | 11,968 B |
+| `ieee_demo` | 46,544 B | 11,968 B |
+| `status_buffer` | 46,920 B | 11,968 B |
+| `l2_tx_gptp` | 61,476 B | 22,720 B |
+| `l2_sniffer` | 88,704 B | 29,392 B |
+| `l2_ts_sniffer` | 92,380 B | 31,600 B |
+| `eth_port_demo` | 133,768 B | 38,300 B |
+| `nanoavb_entity` | 295,752 B | 175,908 B, 64 KB of it the malloc arena |
 
 ### nanoavb_entity
 
