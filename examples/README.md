@@ -1,16 +1,18 @@
 # Zephyr on the NUCLEO-H753ZI
 
-Building a minimal Zephyr image for the board and flashing it with the same
-open-source tooling we use bare-metal (OpenOCD over the on-board ST-LINK).
+Nine Zephyr applications that run statusbar code on the NUCLEO-H753ZI, and
+the script that sets up the Zephyr workspace to build them. Flashing uses
+the same open-source tooling as the bare-metal `../blinky` (OpenOCD over the
+on-board ST-LINK).
 
-The Zephyr **workspace itself is large (~1–2 GB) and lives outside this repo**
-in `~/zephyrproject` — only these notes + `setup.sh` are tracked here.
+Tracked here: `setup.sh`, the apps under `apps/`, and
+`statusbar-zephyr-platform.cmake`. The Zephyr **workspace itself is large
+(~1–2 GB) and lives outside this repo**, in `~/zephyrproject` (or
+`$ZEPHYR_WS`).
 
 ## Setup (once)
 
-Host packages (needs sudo):
-
-fedora:
+Host packages (needs sudo), on Fedora:
 
 ```
 sudo dnf install -y dtc gperf python3-pip python3-devel
@@ -22,9 +24,12 @@ Then:
 ./setup.sh
 ```
 
-`setup.sh` creates a Python venv, installs `west`, pulls the Zephyr tree +
-modules into `~/zephyrproject`, installs the Python requirements, and installs
-the **Zephyr SDK ARM toolchain only** (`arm-zephyr-eabi`, ~0.5 GB).
+`setup.sh` creates a Python venv in the workspace, installs `west`, runs
+`west init` and `west update` to pull the Zephyr tree and its modules,
+installs Zephyr's Python requirements, and installs the **Zephyr SDK ARM
+toolchain only** (`west sdk install -t arm-zephyr-eabi`, ~0.5 GB). It pins
+no Zephyr or SDK version: `west init` takes Zephyr's current main branch,
+and `west sdk install` the SDK that tree asks for. It is safe to re-run.
 
 ## Build + flash
 
@@ -32,7 +37,7 @@ the **Zephyr SDK ARM toolchain only** (`arm-zephyr-eabi`, ~0.5 GB).
 source ~/zephyrproject/.venv/bin/activate
 cd ~/zephyrproject
 
-# minimal LED blink (GPIO via devicetree) — the apples-to-apples vs bare metal
+# minimal LED blink (GPIO via devicetree), to compare with ../blinky
 west build -b nucleo_h753zi zephyr/samples/basic/blinky
 west flash -r openocd            # see runner note below — -r openocd is required
 
@@ -45,48 +50,64 @@ picocom -b 115200 /dev/ttyACM0   # or: screen /dev/ttyACM0 115200
 `-p` (pristine) forces a clean build when switching samples.
 
 > **Runner gotcha:** this board's *default* west runner is
-> `stm32cubeprogrammer` — the x86-only ST tool we don't have, so a plain
-> `west flash` fails with "STM32_Programmer_CLI not found". Always pass
-> **`-r openocd`**. (openocd's `stm32h7x.cfg` prints a harmless
-> `read_memory … failed` warning at connect on the ST-LINK/V3, then flashes
-> fine.)
+> `stm32cubeprogrammer`, an ST tool we don't use, so a plain `west flash`
+> fails with "STM32_Programmer_CLI not found". Always pass **`-r openocd`**.
+> (openocd's `stm32h7x.cfg` prints a harmless `read_memory … failed`
+> warning at connect on the ST-LINK/V3, then flashes fine.)
 
 ## Apps in this repo
 
-Out-of-tree apps live under `apps/` (built with an absolute source path so they
-can `#include` statusbar headers from `../../../../core`):
+The apps are out-of-tree Zephyr applications under `apps/`. Build each one
+with an absolute source path and its own build directory:
 
 ```
-# status + buffer C++23 modules ported to the target
 west build -b nucleo_h753zi -d build-status_buffer \
-      ${STATUSBAR_DIR}/zephyr/apps/status_buffer
+      <umbrella>/zephyr/examples/apps/status_buffer
 west flash -r openocd -d build-status_buffer
 tio /dev/ttyACM0     # tap RESET — prints a serialize/deserialize round-trip
 ```
 
-- `apps/status_buffer/` — exercises the `status` + `buffer` modules
-  (`std::expected` / `std::error_code` / `std::string` via full libstdc++,
-  ~44 KB flash). Proves desktop C++23 ports to Zephyr with no source changes.
-- `apps/sm_demo/` — the `sm` compile-time state machine (header-only engine,
-  `<source_location>` enum reflection; ~27 KB flash). Build with `-d build-sm`.
-- `apps/nanoavb_entity/` — a minimal AVB entity: one AAF talker and one AAF
-  listener (8 channels, 96 kHz, class A), with ADP, ACMP, AEM, MSRP, MVRP,
-  MAAP and the gPTP slave port on the MessageReactor, from statusbar core and
-  avb. It moves no audio. Built with Zephyr 4.5.0 and SDK 1.0.1:
+Each app finds statusbar core at `../../../../core` from its own directory,
+which is where core sits in a statusbar umbrella checkout. `nanoavb_entity`
+also needs avb at `../../../../avb`, and is the only app that takes other
+paths: `west build ... -- -DSTATUSBAR_CORE=<core> -DSTATUSBAR_AVB=<avb>`.
 
-  ```
-  west build -b nucleo_h753zi -d build-entity \
-        ${STATUSBAR_DIR}/zephyr/examples/apps/nanoavb_entity
-  ```
+| App | What it does |
+|---|---|
+| `apps/status_buffer/` | Serializes and parses a small header with the `status` and `buffer` modules (`std::expected`, `std::error_code`, `std::string` via full libstdc++, ~44 KB flash). Shows desktop C++23 code building for Zephyr unchanged. |
+| `apps/sm_demo/` | Runs the `sm` compile-time state machine engine (header only) as a traffic light, the desktop `sm_traffic_light` example on an explicit time point (~27 KB flash). |
+| `apps/ieee_demo/` | Parses a plain and a VLAN-tagged Ethernet frame with the `ieee` module and prints the fields, MACs formatted with `ieee::to_string()`. |
+| `apps/ieee_slim/` | The same as `ieee_demo` with MACs formatted by hand, so `std::format` and its float tables and locale code (~330 KB) drop out of the image. |
+| `apps/l2_sniffer/` | Receives raw frames on an `AF_PACKET`/`SOCK_RAW` socket (no IP stack, no gPTP) and prints source, destination, ethertype and VLAN, parsed by `ieee`. |
+| `apps/l2_ts_sniffer/` | Captures frames through Zephyr's promiscuous `net_pkt` API and prints each one's hardware RX timestamp from the STM32H7 MAC's IEEE 1588 clock, with the frame parsed by `ieee`. |
+| `apps/l2_tx_gptp/` | Sends a hand-built 802.1AS two-step Sync once a second and prints the MAC's hardware TX timestamp. It uses Zephyr only, no statusbar code. |
+| `apps/eth_port_demo/` | Drives core's `net::ZephyrEthPort` through the generic `EthernetPort` helpers: sends a VLAN-tagged AVTP test frame once a second with `send_frame()` and prints each received frame and its timestamp from `rx_guard()`. |
+| `apps/nanoavb_entity/` | A minimal AVB entity (below). |
 
-  The preset compiles statusbar's logging out (`STATUSBAR_LOGGING=OFF`). For
-  nucleo_h753zi: 295,752 B flash and 110,372 B RAM, plus the 64 KB malloc
-  arena its `prj.conf` sets; 221,304 B flash with `CONFIG_CPP_EXCEPTIONS=n`
-  and `CONFIG_CPP_RTTI=n`. With `-DSTATUSBAR_LOGGING=ON`, 632,512 B flash and
-  114,788 B RAM: the logger's formatting brings in the standard library's
-  formatting, locale and float conversion code. On QEMU's mps2/an385 it sends
-  ADP, MSRP, MVRP and Pdelay_Req (a QEMU build needs `CONFIG_ETH_DRIVER=y`,
-  `CONFIG_SLIP=n` and `CONFIG_TEST_RANDOM_GENERATOR=y` beside `prj.conf`).
+### nanoavb_entity
+
+A minimal AVB entity: one AAF talker and one AAF listener (8 channels,
+96 kHz, class A), with ADP, ACMP, AEM, MSRP, MVRP, MAAP and the gPTP slave
+port on one MessageReactor, from statusbar core and avb. It moves no audio:
+the streams are declared and connectable, and nothing fills or drains them.
+
+```
+west build -b nucleo_h753zi -d build-entity \
+      <umbrella>/zephyr/examples/apps/nanoavb_entity
+west flash -r openocd -d build-entity
+```
+
+The preset compiles statusbar's logging out (`STATUSBAR_LOGGING=OFF`). For
+nucleo_h753zi: 295,752 B flash and 110,372 B RAM, plus the 64 KB malloc
+arena its `prj.conf` sets; 221,304 B flash with `CONFIG_CPP_EXCEPTIONS=n`
+and `CONFIG_CPP_RTTI=n`. With `-DSTATUSBAR_LOGGING=ON`, 632,512 B flash and
+114,788 B RAM: the logger's formatting brings in the standard library's
+formatting, locale and float conversion code. These numbers move a little
+with the Zephyr and SDK versions.
+
+On QEMU's mps2/an385 it sends ADP, MSRP, MVRP and Pdelay_Req. A QEMU build
+needs `CONFIG_ETH_DRIVER=y`, `CONFIG_SLIP=n` and
+`CONFIG_TEST_RANDOM_GENERATOR=y` beside `prj.conf`.
 
 ## Platform choices
 
@@ -99,7 +120,8 @@ choices; an application includes it, then core's
 `statusbar_platform_sources()` names (see `apps/nanoavb_entity/CMakeLists.txt`).
 The preset also sets `STATUSBAR_LOGGING=OFF`; the application includes core's
 `cmake/logging.cmake` and writes the header that carries it with
-`statusbar_logging_config_header()`.
+`statusbar_logging_config_header()`. Each setting is a cache default, so
+`-DSTATUSBAR_ATOMIC64=native` (on a 64-bit core, say) overrides it.
 
 ## Notes
 
