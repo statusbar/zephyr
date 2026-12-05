@@ -1,0 +1,45 @@
+# zephyr
+
+Example applications that run statusbar core and avb on the Zephyr RTOS,
+with the CMake preset that picks the Zephyr versions of core's platform
+code. The target board is the NUCLEO-H753ZI (Cortex-M7).
+
+- The main example, `examples/apps/nanoavb_entity`, is a minimal AVB
+  entity with one talker and one listener. With logging compiled out it
+  takes about 296 KB of flash and 110 KB of RAM, plus a 64 KB heap.
+- The other apps test one thing each: the status and buffer modules, the
+  state machine engine, Ethernet frame parsing, and raw and hardware
+  timestamped Layer 2 receive and transmit.
+
+Set up once with `examples/setup.sh` (Python venv, west, the Zephyr tree
+and the ARM SDK, in `~/zephyrproject`). Then:
+
+    source ~/zephyrproject/.venv/bin/activate
+    cd ~/zephyrproject
+    west build -b nucleo_h753zi -d build-entity \
+          <umbrella>/zephyr/examples/apps/nanoavb_entity
+    west flash -r openocd -d build-entity
+
+The apps find core (and avb) at `../../../../core` from their own
+directory, which is where they are in a statusbar umbrella checkout.
+Only `nanoavb_entity` can be pointed elsewhere, with
+`west build ... -- -DSTATUSBAR_CORE=<core> -DSTATUSBAR_AVB=<avb>`.
+
+Read next: [examples/README.md](examples/README.md) for every app, the
+flash runner and the footprint numbers, and core's
+`docs/PLATFORM_CHOICES.md` for the platform options the preset sets.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `examples/apps/` | the nine Zephyr applications |
+| `examples/statusbar-zephyr-platform.cmake` | the preset: core's platform choices for Zephyr, and `STATUSBAR_LOGGING=OFF` |
+| `examples/setup.sh` | one-time Zephyr workspace and SDK setup (Fedora) |
+| `blinky/` | a bare-metal LED blink for the same board: a toolchain and flashing smoke test that uses no statusbar or Zephyr code |
+| `scripts/install-toolchain.sh` | installs the bare-metal ARM toolchain and flashing tools blinky uses (Fedora) |
+| `reformat.sh`, `.clang-format`, `.clang-tidy` | formatting and lint settings for the sources |
+
+## License
+
+MIT. See [LICENSE](LICENSE).
