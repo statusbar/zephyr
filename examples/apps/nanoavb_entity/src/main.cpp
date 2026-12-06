@@ -6,12 +6,14 @@
 /// 96 kHz, class A, advertised (ADP), connectable (ACMP), enumerable (AEM),
 /// with MSRP, MVRP and MAAP, and the gPTP slave port, all served by one
 /// MessageReactor. Each protocol has a RawnetContext, which on Zephyr is a
-/// cooked packet socket for its ethertype.
+/// cooked packet socket for its ethertype. The talker's destination address
+/// comes from MAAP (TalkerAddress), as Milan v1.3 4.3.3.1 has it.
 ///
 /// It moves no audio: the streams are declared and connectable, and nothing
 /// fills or drains them.
 
 #include "statusbar/atdecc/atdecc.hpp"
+#include "statusbar/avtp/avtp_maap_handler.hpp"
 #include "statusbar/gptp/gptp_slave_port.hpp"
 #include "statusbar/itc/itc_stop_token.hpp"
 #include "statusbar/nanoavb/nanoavb.hpp"
@@ -128,14 +130,97 @@ void fill_model(nanoavb::EntityModel& model, Eui64 const& entity_id)
     return config;
 }
 
-/// Class A on VLAN 2, the talker's stream at an address of its own.
+constexpr uint16_t STREAM_VLAN = 2;
+
+[[nodiscard]] auto talker_stream_id(Eui64 const& entity_id) -> Eui64
+{
+    return Eui64{}.from_uint64(entity_id.to_uint64() & ~uint64_t{0xFF});
+}
+
+/// Class A on VLAN 2. The talker's address is MAAP's (TalkerAddress); until
+/// it has one the stream names none, and no CONNECT_TX is answered with it.
 void configure_streams(nanoavb::NanoAvbComponents& components, Eui64 const& entity_id, int64_t const now_ns)
 {
-    auto const stream_id = Eui64{}.from_uint64(entity_id.to_uint64() & ~uint64_t{0xFF});
-    (void)components.configure_talker_stream(0, stream_id, Eui48{0x91, 0xE0, 0xF0, 0x00, 0x7A, 0x00}, 2);
-    (void)components.mvrp_handler.register_vlan(2, now_point(now_ns));
-    components.msrp_handler.set_domain(nanoavb::DomainInfo{.sr_class_id = 6, .sr_class_priority = 3, .sr_class_vid = 2});
+    (void)components.configure_talker_stream(0, talker_stream_id(entity_id), Eui48{}, STREAM_VLAN);
+    (void)components.mvrp_handler.register_vlan(STREAM_VLAN, now_point(now_ns));
+    components.msrp_handler.set_domain(
+        nanoavb::DomainInfo{.sr_class_id = 6, .sr_class_priority = 3, .sr_class_vid = STREAM_VLAN});
 }
+
+/// IEEE 1722-2025 B.3.6.1: the draw is seeded from the sum of the MAC
+/// address and the local real-time clock, here the time since boot unless
+/// something sets the clock. Never 0, which the handler reads as "the MAC
+/// alone".
+[[nodiscard]] auto maap_seed(Eui48 const& mac) -> uint64_t
+{
+    uint64_t const sum = mac.to_uint64() + static_cast<uint64_t>(realtime::read_utc_ns());
+    return sum == 0 ? 1U : sum;
+}
+
+/// The talker's destination address from MAAP (IEEE 1722-2025 Annex B): one
+/// address of the dynamic pool, probed and then defended. ADP starts once it
+/// is defended, so no listener probes a talker without an address, and a
+/// CONNECT_TX that comes first waits for it (IEEE 1722.1-2021 8.2.2).
+class TalkerAddress
+{
+  public:
+    TalkerAddress(nanoavb::NanoAvbComponents& components, Eui64 const& entity_id) noexcept
+        : components_{components}
+        , stream_id_{talker_stream_id(entity_id)}
+    {
+    }
+
+    /// MAAP on @p reactor, probing from @p now_ns: the link is up from boot.
+    /// False when its socket does not open; the talker then has no address.
+    [[nodiscard]] auto start(net::MessageReactor& reactor, Eui48 const& mac, int64_t const now_ns) -> bool
+    {
+        auto handler = std::make_unique<avtp::MaapHandler>(mac, maap_seed(mac));
+        wire(*handler);
+        handler->prepare(1);
+        auto port = std::make_unique<nanoavb::MaapNetHandler>("", std::move(handler));
+        if (!port->valid()) {
+            printk("maap: the socket did not open; the talker has no address\n");
+            return false;
+        }
+        port->handler().port_operational(now_ns);
+        reactor.add(std::move(port));
+        return true;
+    }
+
+  private:
+    void wire(avtp::MaapHandler& handler)
+    {
+        components_.acmp_talker.set_address_ready(
+            [this](uint16_t /*stream_index*/) { return ready_ && components_.msrp_handler.talker_addresses_valid(); });
+        handler.set_on_acquired([this](Eui48 const& start, uint16_t /*count*/, int64_t const now_ns) { on_acquired(start, now_ns); });
+        handler.set_on_lost([this](Eui48 const& /*start*/, uint16_t /*count*/) { on_lost(); });
+    }
+
+    void on_acquired(Eui48 const& start, int64_t const now_ns)
+    {
+        Eui48 const address = avtp::maap_block_address(start, 0);
+        (void)components_.configure_talker_stream(0, stream_id_, address, STREAM_VLAN);
+        components_.msrp_handler.set_talker_addresses_valid(true);
+        ready_ = true;
+        printk("maap: talker address %s\n", ieee::to_string(address).c_str());
+        if (!adp_started_) {
+            adp_started_ = components_.adp_advertiser.start(now_point(now_ns)).has_value();
+        }
+    }
+
+    /// A conflict took the address: nothing is handed out until one is defended again.
+    void on_lost()
+    {
+        ready_ = false;
+        components_.msrp_handler.set_talker_addresses_valid(false);
+        printk("maap: talker address lost\n");
+    }
+
+    nanoavb::NanoAvbComponents& components_;
+    Eui64 stream_id_;
+    bool ready_{false};
+    bool adp_started_{false};
+};
 
 /// The gPTP slave port on its own context. With no hardware timestamps from
 /// a socket it can send Pdelay_Req and follow Announce and Sync, but it
@@ -210,8 +295,9 @@ void serve(nanoavb::NanoAvbComponents& components, nanoavb::NanoAvbNetHandlers& 
 {
     static itc::StopToken stop{};
     static net::MessageReactor reactor{stop, [] { return realtime::read_monotonic_ns(); }, 1};
+    static TalkerAddress address{components, entity_id};
     wire(reactor, components, handlers, entity_id);
-    (void)components.adp_advertiser.start(now_point(realtime::read_monotonic_ns()));
+    (void)address.start(reactor, interface_mac(), realtime::read_monotonic_ns());  // ADP starts once it is defended
     handlers.print_status();
     reactor.run();
 }

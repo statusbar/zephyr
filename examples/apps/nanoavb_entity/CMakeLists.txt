@@ -51,7 +51,10 @@ target_sources(
           ${core}/net/net_message_reactor.cpp
           ${core}/tsn/tsn_clock_identity.cpp
           ${core}/tsn/tsn_error.cpp
-          ${core}/tsn/tsn_stream_id.cpp)
+          ${core}/tsn/tsn_stream_id.cpp
+          ${STATUSBAR_AVB}/statusbar/avtp/avtp_maap.cpp
+          ${STATUSBAR_AVB}/statusbar/avtp/avtp_maap_handler.cpp
+          ${STATUSBAR_AVB}/statusbar/avtp/avtp_maap_sm.cpp)
 
 # The avb modules the entity is made of, whole: the linker keeps only what the
 # entity reaches. Tools, tests and examples are left out, and so are the few
