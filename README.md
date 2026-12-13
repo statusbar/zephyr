@@ -29,13 +29,16 @@ Read next: [examples/README.md](examples/README.md) for every app, the
 flash runner and the footprint numbers, and core's
 `docs/PLATFORM_CHOICES.md` for the platform options the preset sets.
 
-Two notes from the bench, both about gPTP on this board:
+Three notes from the bench, about gPTP and the talker on this board:
 
 - [docs/NUCLEO_H753ZI_CLOCK.md](docs/NUCLEO_H753ZI_CLOCK.md): the board's
   reference clock is about 0.7 % off as shipped, why, and the ways to fix it.
 - [docs/GPTP_PHY_LATENCY.md](docs/GPTP_PHY_LATENCY.md): what Zephyr's gPTP
   stack measures against a Linux peer, the PHY latency it does not correct,
   and the bench patch in `patches/` that corrects it.
+- [docs/TALKER_SOAK_NUCLEO_H753ZI.md](docs/TALKER_SOAK_NUCLEO_H753ZI.md): one
+  hour of the entity's AAF stream to a Linux peer with every frame checked,
+  and how far the board's gPTP time wanders.
 
 `nanoavb_entity` can take its gPTP from Zephyr's stack in place of the
 statusbar slave port, and then reports that stack's grandmaster, path delay
@@ -49,7 +52,7 @@ port, or Zephyr's stack" in [examples/README.md](examples/README.md).
 | `examples/apps/` | the nine Zephyr applications |
 | `examples/statusbar-zephyr-platform.cmake` | the preset: core's platform choices for Zephyr, and `STATUSBAR_LOGGING=OFF` |
 | `examples/setup.sh` | one-time Zephyr workspace and SDK setup (Fedora) |
-| `docs/` | bench notes: the board's clock, and PHY latency in gPTP |
+| `docs/` | bench notes: the board's clock, PHY latency in gPTP, and the talker's one-hour run |
 | `patches/zephyr-4.5.0/` | a bench patch for the Zephyr tree (PHY latency options for the STM32 driver, a wider rate ratio window in gPTP) |
 | `blinky/` | a bare-metal LED blink for the same board: a toolchain and flashing smoke test that uses no statusbar or Zephyr code |
 | `scripts/install-toolchain.sh` | installs the bare-metal ARM toolchain and flashing tools blinky uses (Fedora) |
