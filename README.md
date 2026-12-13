@@ -29,6 +29,14 @@ Read next: [examples/README.md](examples/README.md) for every app, the
 flash runner and the footprint numbers, and core's
 `docs/PLATFORM_CHOICES.md` for the platform options the preset sets.
 
+Two notes from the bench, both about gPTP on this board:
+
+- [docs/NUCLEO_H753ZI_CLOCK.md](docs/NUCLEO_H753ZI_CLOCK.md): the board's
+  reference clock is about 0.7 % off as shipped, why, and the ways to fix it.
+- [docs/GPTP_PHY_LATENCY.md](docs/GPTP_PHY_LATENCY.md): what Zephyr's gPTP
+  stack measures against a Linux peer, the PHY latency it does not correct,
+  and the bench patch in `patches/` that corrects it.
+
 ## Layout
 
 | Path | What it is |
@@ -36,6 +44,8 @@ flash runner and the footprint numbers, and core's
 | `examples/apps/` | the nine Zephyr applications |
 | `examples/statusbar-zephyr-platform.cmake` | the preset: core's platform choices for Zephyr, and `STATUSBAR_LOGGING=OFF` |
 | `examples/setup.sh` | one-time Zephyr workspace and SDK setup (Fedora) |
+| `docs/` | bench notes: the board's clock, and PHY latency in gPTP |
+| `patches/zephyr-4.5.0/` | a bench patch for the Zephyr tree (PHY latency options for the STM32 driver, a wider rate ratio window in gPTP) |
 | `blinky/` | a bare-metal LED blink for the same board: a toolchain and flashing smoke test that uses no statusbar or Zephyr code |
 | `scripts/install-toolchain.sh` | installs the bare-metal ARM toolchain and flashing tools blinky uses (Fedora) |
 | `reformat.sh`, `.clang-format`, `.clang-tidy` | formatting and lint settings for the sources |

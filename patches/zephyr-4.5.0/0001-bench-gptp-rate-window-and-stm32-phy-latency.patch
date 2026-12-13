@@ -1,0 +1,107 @@
+diff --git a/drivers/ethernet/Kconfig.stm32_hal b/drivers/ethernet/Kconfig.stm32_hal
+index 8d0ff0ca8..726694708 100644
+--- a/drivers/ethernet/Kconfig.stm32_hal
++++ b/drivers/ethernet/Kconfig.stm32_hal
+@@ -178,6 +178,26 @@ config ETH_STM32_HAL_PTP_CLOCK_ADJ_MAX_PCT
+ 	help
+ 	  Specifies upper bound of PTP clock rate adjustment.
+ 
++config ETH_STM32_HAL_PTP_INGRESS_LATENCY_NS
++	int "Receive latency taken off every receive timestamp (ns)"
++	default 0
++	help
++	  The MAC stamps a frame where it meets the MAC, not at the cable.
++	  This is the time a frame takes from the PHY's connector to that
++	  point, and it is subtracted from each receive timestamp, so the
++	  timestamp is of the reference plane IEEE 802.1AS asks for. It
++	  depends on the PHY and on the link speed. Bench option (statusbar):
++	  not in upstream Zephyr.
++
++config ETH_STM32_HAL_PTP_EGRESS_LATENCY_NS
++	int "Transmit latency added to every transmit timestamp (ns)"
++	default 0
++	help
++	  The time a frame takes from the MAC's timestamp point to the
++	  PHY's connector, added to each transmit timestamp. It depends on
++	  the PHY and on the link speed. Bench option (statusbar): not in
++	  upstream Zephyr.
++
+ endif # PTP_CLOCK_STM32_HAL
+ 
+ config ETH_STM32_MULTICAST_FILTER
+diff --git a/drivers/ethernet/eth_stm32_hal_priv.h b/drivers/ethernet/eth_stm32_hal_priv.h
+index 7002058c1..04166ac8d 100644
+--- a/drivers/ethernet/eth_stm32_hal_priv.h
++++ b/drivers/ethernet/eth_stm32_hal_priv.h
+@@ -189,4 +189,23 @@ void eth_stm32_mcast_filter(const struct device *dev,
+ const struct device *eth_stm32_get_ptp_clock(const struct device *dev, struct net_if *iface);
+ #endif /* CONFIG_PTP_CLOCK_STM32_HAL */
+ 
++#if defined(CONFIG_PTP_CLOCK_STM32_HAL)
++/* Bench addition (statusbar): move a timestamp by a signed number of
++ * nanoseconds, for the PHY latency options. The shift is far below a second.
++ */
++static inline void eth_stm32_shift_timestamp(struct net_ptp_time *ts, int32_t shift_ns)
++{
++	int64_t ns = (int64_t)ts->nanosecond + shift_ns;
++
++	if (ns < 0) {
++		ts->second -= 1U;
++		ns += NSEC_PER_SEC;
++	} else if (ns >= NSEC_PER_SEC) {
++		ts->second += 1U;
++		ns -= NSEC_PER_SEC;
++	}
++	ts->nanosecond = (uint32_t)ns;
++}
++#endif /* CONFIG_PTP_CLOCK_STM32_HAL */
++
+ #endif /* ZEPHYR_DRIVERS_ETHERNET_ETH_STM32_HAL_PRIV_H_ */
+diff --git a/drivers/ethernet/eth_stm32_hal_ptp.c b/drivers/ethernet/eth_stm32_hal_ptp.c
+index 30aeb96e6..24f064ce5 100644
+--- a/drivers/ethernet/eth_stm32_hal_ptp.c
++++ b/drivers/ethernet/eth_stm32_hal_ptp.c
+@@ -35,6 +35,9 @@ void HAL_ETH_TxPtpCallback(uint32_t *buff, ETH_TimeStampTypeDef *timestamp)
+ 
+ 	ctx->pkt->timestamp.second = timestamp->TimeStampHigh;
+ 	ctx->pkt->timestamp.nanosecond = timestamp->TimeStampLow;
++	/* Bench change (statusbar): to the PHY's connector, not the MAC. */
++	eth_stm32_shift_timestamp(&ctx->pkt->timestamp,
++				  CONFIG_ETH_STM32_HAL_PTP_EGRESS_LATENCY_NS);
+ 
+ 	net_if_add_tx_timestamp(ctx->pkt);
+ }
+diff --git a/drivers/ethernet/eth_stm32_hal_v2.c b/drivers/ethernet/eth_stm32_hal_v2.c
+index 210b772e6..7b5eda5bd 100644
+--- a/drivers/ethernet/eth_stm32_hal_v2.c
++++ b/drivers/ethernet/eth_stm32_hal_v2.c
+@@ -521,6 +521,9 @@ release_desc:
+ 	pkt->timestamp.second = timestamp.second;
+ 	pkt->timestamp.nanosecond = timestamp.nanosecond;
+ 	if (timestamp_valid) {
++		/* Bench change (statusbar): of the PHY's connector, not the MAC. */
++		eth_stm32_shift_timestamp(&pkt->timestamp,
++					  -CONFIG_ETH_STM32_HAL_PTP_INGRESS_LATENCY_NS);
+ 		net_pkt_set_rx_timestamping(pkt, true);
+ 	}
+ #endif /* CONFIG_PTP_CLOCK_STM32_HAL */
+diff --git a/subsys/net/l2/ethernet/gptp/gptp_md.c b/subsys/net/l2/ethernet/gptp/gptp_md.c
+index 61b0603a2..2cd37f0ef 100644
+--- a/subsys/net/l2/ethernet/gptp/gptp_md.c
++++ b/subsys/net/l2/ethernet/gptp/gptp_md.c
+@@ -363,8 +363,13 @@ static void gptp_md_compute_prop_time(int port)
+ 	 * for the magic values "TODO: Are these .998 and 1.002 specifically
+ 	 * defined in the standard?"
+ 	 */
+-	if (port_ds->neighbor_rate_ratio > .998 &&
+-	    port_ds->neighbor_rate_ratio < 1.002) {
++	/* Bench change (statusbar, 2026-12-12): the window was .998 to 1.002.
++	 * This board's reference clock is about 0.7 % fast, which is outside
++	 * it, and the turn-around then went unscaled. Widened until the
++	 * board has a crystal-grade clock.
++	 */
++	if (port_ds->neighbor_rate_ratio > .98 &&
++	    port_ds->neighbor_rate_ratio < 1.02) {
+ 		turn_around *= port_ds->neighbor_rate_ratio;
+ 	}
+ 
