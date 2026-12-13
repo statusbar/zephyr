@@ -4,28 +4,28 @@
 /// A minimal AVB entity on Zephyr, to show what the statusbar stack takes on
 /// a microcontroller: one AAF talker and one AAF listener, 8 channels at
 /// 96 kHz, class A, advertised (ADP), connectable (ACMP), enumerable (AEM),
-/// with MSRP, MVRP and MAAP, and the gPTP slave port, all served by one
-/// MessageReactor. Each protocol has a RawnetContext, which on Zephyr is a
-/// cooked packet socket for its ethertype. The talker's destination address
-/// comes from MAAP (TalkerAddress), as Milan v1.3 4.3.3.1 has it.
+/// with MSRP, MVRP and MAAP, and gPTP (app_gptp.hpp: the statusbar slave
+/// port, or Zephyr's own stack), all served by one MessageReactor. Each
+/// protocol has a RawnetContext, which on Zephyr is a cooked packet socket
+/// for its ethertype. The talker's destination address comes from MAAP
+/// (TalkerAddress), as Milan v1.3 4.3.3.1 has it.
 ///
 /// It moves no audio: the streams are declared and connectable, and nothing
 /// fills or drains them.
 
+#include "app_gptp.hpp"
+
 #include "statusbar/atdecc/atdecc.hpp"
 #include "statusbar/avtp/avtp_maap_handler.hpp"
-#include "statusbar/gptp/gptp_slave_port.hpp"
 #include "statusbar/itc/itc_stop_token.hpp"
 #include "statusbar/nanoavb/nanoavb.hpp"
 #include "statusbar/net/net_message_reactor.hpp"
 #include "statusbar/net/net_rawnet.hpp"
 #include "statusbar/realtime/realtime_clock.hpp"
 
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <memory>
-#include <span>
 
 #include <zephyr/kernel.h>
 #include <zephyr/net/net_if.h>
@@ -94,6 +94,46 @@ void set_streams(aem::DescriptorEntity& entity)
     return stream;
 }
 
+/// GPTP_SUPPORTED and SRP_SUPPORTED (IEEE 1722.1-2021 7.2.8), and not
+/// GPTP_GRANDMASTER_SUPPORTED: the entity follows a grandmaster and is never
+/// one.
+constexpr uint16_t AVB_INTERFACE_FLAGS = 0x0002 | 0x0004;
+
+/// The interface's own identity: its clock identity is made from the MAC
+/// address as the entity ID is, and it is the stack's gPTP port 1.
+void set_identity(aem::DescriptorAvbInterface& interface, Eui48 const& mac, Eui64 const& entity_id)
+{
+    interface.object_name = aem::AtdeccString{"Ethernet"};
+    interface.mac_address = mac;
+    interface.interface_flags = AVB_INTERFACE_FLAGS;
+    interface.clock_identity = entity_id;
+    interface.port_number = 1;
+}
+
+/// What IEEE 802.1AS-2020 8.6.2 gives a clock that is not grandmaster
+/// capable and has no better figures of its own: priority1 255, class 248,
+/// accuracy unknown (0xFE), variance 0x436A; Sync eight times a second,
+/// Announce and Pdelay once a second.
+void set_default_clock(aem::DescriptorAvbInterface& interface)
+{
+    interface.priority1 = 255;
+    interface.clock_class = 248;
+    interface.offset_scaled_log_variance = 0x436A;
+    interface.clock_accuracy = 0xFE;
+    interface.priority2 = 248;
+    interface.log_sync_interval = static_cast<uint8_t>(-3);
+}
+
+/// The one AVB interface: a gPTP end station that is never a grandmaster.
+/// The live state is GET_AVB_INFO's.
+[[nodiscard]] auto make_avb_interface(Eui48 const& mac, Eui64 const& entity_id) -> aem::DescriptorAvbInterface
+{
+    aem::DescriptorAvbInterface interface{};
+    set_identity(interface, mac, entity_id);
+    set_default_clock(interface);
+    return interface;
+}
+
 [[nodiscard]] auto model_config() -> nanoavb::EntityModelConfig
 {
     nanoavb::EntityModelConfig config;
@@ -104,14 +144,21 @@ void set_streams(aem::DescriptorEntity& entity)
     return config;
 }
 
+/// The model was sized for one of each (model_config), so none is refused.
+void add_streams_and_interface(nanoavb::EntityModel& model, Eui64 const& entity_id)
+{
+    (void)model.add_stream_input(make_stream("AAF In"));
+    (void)model.add_stream_output(make_stream("AAF Out"));
+    (void)model.add_avb_interface(make_avb_interface(interface_mac(), entity_id));
+}
+
 void fill_model(nanoavb::EntityModel& model, Eui64 const& entity_id)
 {
     auto entity = make_entity(entity_id);
     set_streams(entity);
     model.set_entity(entity);
     (void)model.add_configuration(aem::DescriptorConfiguration{.object_name = aem::AtdeccString{"Default"}});
-    (void)model.add_stream_input(make_stream("AAF In"));
-    (void)model.add_stream_output(make_stream("AAF Out"));
+    add_streams_and_interface(model, entity_id);
 }
 
 /// The whole model, built before the components that read it.
@@ -222,65 +269,6 @@ class TalkerAddress
     bool adp_started_{false};
 };
 
-/// The gPTP slave port on its own context. With no hardware timestamps from
-/// a socket it can send Pdelay_Req and follow Announce and Sync, but it
-/// cannot measure the link delay.
-class GptpPort final : public net::Pollable
-{
-  public:
-    explicit GptpPort(gptp::GptpConfig const& config)
-        : slave_{config, clock_ops()}
-    {
-        (void)context_.open("", gptp::GPTP_ETHERTYPE, &gptp::GPTP_MULTICAST_MAC);
-        slave_.start(now_point(realtime::read_monotonic_ns()));
-    }
-
-    [[nodiscard]] auto fd() const noexcept -> int override { return context_.fd(); }
-
-    void on_ready(int64_t const now_ns) override
-    {
-        Eui48 src{};
-        while (auto const received = context_.recv(&src, nullptr, buffer_)) {
-            slave_.receive_frame(std::span{buffer_}.first(static_cast<size_t>(*received)), 0, now_point(now_ns), now_ns);
-        }
-    }
-
-    void tick(int64_t const now_ns) override { slave_.tick(now_point(now_ns)); }
-
-    [[nodiscard]] auto finished() const noexcept -> bool override { return false; }
-
-  private:
-    /// Every operation the port requires. The local clock is not disciplined
-    /// here (no PTP clock is driven), so the adjustments do nothing; the
-    /// STM32H7's MAC and QEMU's LAN9118 both run at 100 Mb/s.
-    [[nodiscard]] auto clock_ops() -> gptp::GptpClockOps
-    {
-        return gptp::GptpClockOps{
-            .get_local_time_ns = [] { return realtime::read_monotonic_ns(); },
-            .send_frame = [this](std::span<uint8_t const> frame) { return send(frame); },
-            .adjust_phase_ns = [](int64_t) {},
-            .adjust_frequency_ppb = [](double) {},
-            .get_link_speed = [] { return gptp::LinkSpeedMbps::Mbps100; }};
-    }
-
-    [[nodiscard]] auto send(std::span<uint8_t const> const frame) -> gptp::TxResult
-    {
-        auto const sent = context_.send(&gptp::GPTP_MULTICAST_MAC, frame);
-        return gptp::TxResult{.ok = sent.has_value(), .tx_timestamp_ns = 0};
-    }
-
-    net::RawnetContext context_{};
-    std::array<uint8_t, 256> buffer_{};
-    gptp::GptpSlavePort slave_;
-};
-
-[[nodiscard]] auto gptp_config(Eui64 const& entity_id) -> gptp::GptpConfig
-{
-    gptp::GptpConfig config{};
-    config.local_clock_identity = tsn::ClockIdentity{entity_id.to_uint64()};
-    return config;
-}
-
 /// The handlers on the reactor, then their callbacks: add_to_reactor() is
 /// what makes the handlers, so nothing can be wired to them before it.
 void wire(
@@ -288,7 +276,7 @@ void wire(
 {
     handlers.add_to_reactor(reactor);
     nanoavb::setup_nanoavb_callbacks(components, handlers);
-    reactor.add(std::make_unique<GptpPort>(gptp_config(entity_id)));
+    app::add_gptp(reactor, components, handlers, entity_id);
 }
 
 void serve(nanoavb::NanoAvbComponents& components, nanoavb::NanoAvbNetHandlers& handlers, Eui64 const& entity_id)

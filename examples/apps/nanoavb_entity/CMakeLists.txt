@@ -1,9 +1,12 @@
 # Copyright 2026 Jeff Koftinoff <jeff.koftinoff@statusbar.com>
 # SPDX-License-Identifier: MIT
 #
-# A minimal AVB entity on Zephyr: the nanoavb components, the gPTP slave port
-# and the MessageReactor from statusbar core and avb. Where core's way of doing
-# something depends on the platform (the clock, StopToken's waker,
+# A minimal AVB entity on Zephyr: the nanoavb components, gPTP and the
+# MessageReactor from statusbar core and avb. gPTP is the statusbar slave port
+# on a packet socket (src/gptp_own.cpp) unless the configuration turns on
+# Zephyr's own stack (CONFIG_NET_GPTP, as gptp-zephyr.conf does): then
+# src/gptp_zephyr.cpp reads that stack's state for the entity. Where core's way
+# of doing something depends on the platform (the clock, StopToken's waker,
 # RawnetContext, the critical section and the 64-bit atomics a Cortex-M3/M4/M7
 # does not have), statusbar-zephyr-platform.cmake picks the Zephyr choice and
 # core's statusbar_platform_sources() names the files those choices compile. The
@@ -38,6 +41,17 @@ include(${STATUSBAR_CORE}/cmake/logging.cmake)
 statusbar_logging_config_header(${CMAKE_CURRENT_BINARY_DIR}/statusbar-generated)
 target_include_directories(
   app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/statusbar-generated)
+
+# The entity's gPTP: one of two source files, chosen by the configuration and
+# not by a conditional inside either.
+if(CONFIG_NET_GPTP)
+  # Zephyr's gPTP data sets are in a header of its own subsystem, written for C:
+  # one C file reads them. Zephyr's net shell includes them the same way.
+  target_sources(app PRIVATE src/gptp_zephyr.cpp src/gptp_zephyr_state.c)
+  target_include_directories(app PRIVATE ${ZEPHYR_BASE}/subsys/net/l2)
+else()
+  target_sources(app PRIVATE src/gptp_own.cpp)
+endif()
 
 set(core ${STATUSBAR_CORE}/statusbar)
 target_sources(

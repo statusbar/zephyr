@@ -37,6 +37,11 @@ Two notes from the bench, both about gPTP on this board:
   stack measures against a Linux peer, the PHY latency it does not correct,
   and the bench patch in `patches/` that corrects it.
 
+`nanoavb_entity` can take its gPTP from Zephyr's stack in place of the
+statusbar slave port, and then reports that stack's grandmaster, path delay
+and asCapable flag in ADP and GET_AVB_INFO: see "gPTP: the statusbar slave
+port, or Zephyr's stack" in [examples/README.md](examples/README.md).
+
 ## Layout
 
 | Path | What it is |

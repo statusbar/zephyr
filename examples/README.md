@@ -106,8 +106,8 @@ small differences.
 ### nanoavb_entity
 
 A minimal AVB entity: one AAF talker and one AAF listener (8 channels,
-96 kHz, class A), with ADP, ACMP, AEM, MSRP, MVRP, MAAP and the gPTP slave
-port on one MessageReactor, from statusbar core and avb. It moves no audio:
+96 kHz, class A), with ADP, ACMP, AEM, MSRP, MVRP, MAAP and gPTP on one
+MessageReactor, from statusbar core and avb. It moves no audio:
 the streams are declared and connectable, and nothing fills or drains them.
 
 ```
@@ -127,6 +127,67 @@ with the Zephyr and SDK versions.
 On QEMU's mps2/an385 it sends ADP, MSRP, MVRP and Pdelay_Req. A QEMU build
 needs `CONFIG_ETH_DRIVER=y`, `CONFIG_SLIP=n` and
 `CONFIG_TEST_RANDOM_GENERATOR=y` beside `prj.conf`.
+
+#### gPTP: the statusbar slave port, or Zephyr's stack
+
+The entity's gPTP is one of two source files, chosen by the configuration
+(`src/app_gptp.hpp`):
+
+- `src/gptp_own.cpp`, the default: the statusbar slave port on a packet
+  socket. A packet socket gives no hardware timestamps, so the port follows
+  Announce and Sync and cannot measure the link delay. The QEMU build uses
+  this one.
+- `src/gptp_zephyr.cpp`, with `CONFIG_NET_GPTP=y`: Zephyr's gPTP stack, with
+  the MAC's timestamps. `gptp-zephyr.conf` turns it on with grandmaster
+  capability off, so the board follows a grandmaster and is never one:
+
+```
+west build -b nucleo_h753zi -d build-entity-gptp \
+      <umbrella>/zephyr/examples/apps/nanoavb_entity -- \
+      -DEXTRA_CONF_FILE=gptp-zephyr.conf
+```
+
+With Zephyr's stack the gPTP frames never reach the entity's sockets: the
+stack takes them inside the network stack. The entity reads the stack's
+data sets on its own thread, four times a second and whenever a controller
+asks:
+
+- The grandmaster the port follows goes to nanoavb's `GptpAnnounceHandler`
+  as a followed grandmaster (`use_followed_grandmaster()`), the way an
+  entity beside ptp4l is told it on Linux. ADP's `gptp_grandmaster_id` and
+  GET_AVB_INFO both come from it. With no grandmaster the ID is zero.
+- GET_AVB_INFO's propagation delay and AS_CAPABLE flag are the port's, read
+  when the command arrives. The delay is one unfiltered measurement: it
+  moves by tens of nanoseconds from one reading to the next.
+
+Zephyr 4.5.0 keeps the selected grandmaster in the global data set's
+priority vector. Its parent data set is written once at start, with the
+system's own clock, and not again, so `src/gptp_zephyr_state.c` does not
+read it. The data sets are in headers private to Zephyr's gPTP subsystem,
+which Zephyr's net shell includes the same way; a Zephyr update can move
+them.
+
+Two more configuration files go with `gptp-zephyr.conf`:
+
+- `nucleo-h753zi-latency.conf`: the PHY latency correction for this board.
+  It needs the bench patch in `patches/zephyr-4.5.0` (see
+  [docs/GPTP_PHY_LATENCY.md](../docs/GPTP_PHY_LATENCY.md)). Without the
+  patch leave it out: Kconfig refuses options it does not know.
+- `bench-shell.conf`: the shell on the console, for `net gptp 1`.
+
+What `west build` reports for nucleo_h753zi, built on 2026-12-12 from core
+9afe190 and avb cf21e77e with Zephyr 4.5.0 and Zephyr SDK 1.0.1:
+
+| Build | Flash | RAM |
+|---|---:|---:|
+| the statusbar slave port (the default) | 319,408 B | 181,348 B |
+| `gptp-zephyr.conf` and the latency file | 322,188 B | 200,228 B |
+| the same with `bench-shell.conf` | 411,696 B | 207,140 B |
+
+Zephyr's stack costs 2.8 KB of flash over the statusbar port, which it
+replaces. Of the 18.9 KB of RAM, part is the stack's own and part is the
+larger packet and buffer pools `gptp-zephyr.conf` asks for; the pool sizes
+were doubled as a margin and have not been trimmed.
 
 ## Platform choices
 
