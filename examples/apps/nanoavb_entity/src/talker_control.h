@@ -23,21 +23,28 @@ struct app_talker_spread {
 	uint64_t sum;
 };
 
-/* Lateness is counted in steps of this, and the last count is everything
- * from the opportunity period (100 us) up.
+/* Lateness is counted in steps of this: ten to a period of the timer
+ * (50 us), and the last count is everything from the late limit (100 us)
+ * up.
  */
-#define APP_TALKER_LATE_STEP_NS 10000
-#define APP_TALKER_LATE_COUNTS  11
+#define APP_TALKER_LATE_STEP_NS 5000
+#define APP_TALKER_LATE_COUNTS  21
 
 /* What the talker counted since the counters were last taken. */
 struct app_talker_stats {
 	bool running;
 	/* Times the talker was told the time and asked what is due. */
 	uint32_t opportunities;
+	/* Periods of the timer that the talker's thread was not awake for:
+	 * the timer had ended more than once when the thread next asked.
+	 */
+	uint32_t missed_opportunities;
 	/* Frames the driver took, and frames it refused. */
 	uint32_t sent;
 	uint32_t send_errors;
-	/* Packets not sent: their one opportunity had passed. */
+	/* Packets not sent: found the late limit or more after their launch
+	 * time.
+	 */
 	uint32_t dropped;
 	/* The latest that a dropped packet was found, in nanoseconds. */
 	int64_t dropped_late_max_ns;

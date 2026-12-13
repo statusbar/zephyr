@@ -31,9 +31,11 @@ static void print_counts(const struct shell *sh, const struct app_talker_stats *
 	int64_t expected = stats->sent == 0 ? 0 : span_ns / 125000 + 1;
 
 	shell_print(sh, "talker: %s", stats->running ? "running" : "stopped");
-	shell_print(sh, "sent %u  dropped %u  send errors %u  clock steps %u  opportunities %u",
+	shell_print(sh,
+		    "sent %u  dropped %u  send errors %u  clock steps %u  opportunities %u"
+		    "  missed %u",
 		    stats->sent, stats->dropped, stats->send_errors, stats->clock_steps,
-		    stats->opportunities);
+		    stats->opportunities, stats->missed_opportunities);
 	shell_print(sh, "first to last launch time %" PRId64 " ns: %" PRId64 " launch times",
 		    span_ns, expected);
 	shell_print(sh, "latest dropped packet %" PRId64 " ns late", stats->dropped_late_max_ns);

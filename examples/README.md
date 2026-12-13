@@ -183,10 +183,10 @@ What `west build` reports for nucleo_h753zi, built on 2026-12-12 from core
 | Build | Flash | RAM |
 |---|---:|---:|
 | the statusbar slave port (the default) | 319,456 B | 181,348 B |
-| `gptp-zephyr.conf` and the latency file | 330,264 B | 207,524 B |
-| the same with `bench-shell.conf` | 421,472 B | 214,500 B |
+| `gptp-zephyr.conf` and the latency file | 330,344 B | 207,588 B |
+| the same with `bench-shell.conf` | 421,556 B | 214,628 B |
 
-Zephyr's stack and the talker cost 10.8 KB of flash over the statusbar
+Zephyr's stack and the talker cost 10.9 KB of flash over the statusbar
 port. Of the 26.2 KB of RAM, 7.3 KB is the talker's (its sine table, its
 thread's stack and its frame), and the rest is the stack's own and the
 larger packet and buffer pools `gptp-zephyr.conf` asks for; the pool sizes
@@ -208,12 +208,17 @@ does not start it yet, and no Talker Advertise is declared for it.
   tone entity is not used yet.
 - Timing (`src/launch_schedule.hpp`): packets have launch times on a
   125 us grid of gPTP time, and `avtp_timestamp` is the launch time plus
-  2 ms. A kernel timer gives an opportunity to transmit every 100 us of the
-  system clock. At an opportunity the talker reads gPTP time from the
-  MAC's PTP clock and sends the packet whose launch time has come. A packet
-  found more than one opportunity period after its launch time is not sent
-  and is counted; its sequence number and its samples are skipped. The
-  system clock's error does not set the stream's rate.
+  2 ms. A kernel timer gives an opportunity to transmit every 50 us of the
+  system clock (`gptp-zephyr.conf` sets the kernel's tick to match). At an
+  opportunity the talker reads gPTP time from the MAC's PTP clock and
+  sends the packet whose launch time has come. So a packet's departure is
+  quantized to the timer: it leaves at the first opportunity at or after
+  its launch time, and the frames follow each other 100 us and 150 us
+  apart. `avtp_timestamp` is not quantized. A packet found 100 us or more
+  after its launch time is not sent and is counted; its sequence number
+  and its samples are skipped. That limit is two periods of the timer,
+  which leaves about 50 us for an opportunity that comes late. The system
+  clock's error does not set the stream's rate.
 - Sending (`src/talker_zephyr.cpp`): one `net_pkt`, allocated once, is
   refilled for every frame and handed to the Ethernet driver's send
   function with the interface's transmit lock held. Nothing on that path
@@ -225,23 +230,33 @@ grandmaster, which captured the stream:
 
 | | |
 |---|---|
-| Sent, 307 s | 2,455,040 of 2,455,724 launch times; 684 dropped (0.028 %), each found 100 us to 118 us late; no send errors |
-| Lateness of a sent packet | 15 ns / 49.6 us / 99.995 us (min / mean / max), even over 0 to 99.3 us |
-| Filling a frame | 5.8 / 6.2 / 9.7 us (min / mean / max) |
-| Send call, until the frame has left the MAC | 44.3 / 45.1 / 75.8 us |
-| Processor | 16 % busy with the stream, 2 % without |
-| gPTP beside it, 5 minutes | the board's port SLAVE and asCapable in 120 of 120 readings, the peer's asCapable in 150 of 150; path delay as without the stream |
-| Received, two captures of 100,000 frames | sequence and timestamps in step but for 17 and 22 dropped launch times; every tone within 0.00002 Hz of its frequency by the stream's own sample clock, and at -20.000 dBFS |
-| Gap between frames, peer's hardware timestamps | 76.8 / 99.6 / 304.9 us (min / median / max): one opportunity period, two where no packet was due, three where one was dropped |
-| `avtp_timestamp` less arrival, peer's hardware timestamps | 1.459 / 1.821 / 2.440 ms |
+| Sent, 309 s | 2,468,905 of 2,468,905 launch times; none dropped; no send errors |
+| Lateness of a sent packet | 13 ns / 24.8 us / 73.6 us (min / mean / max), even over 0 to 49.7 us; 2,761 packets (0.11 %) were 50 us or more late |
+| Opportunities | 6,207,454; the thread was not awake for 16 of them |
+| Filling a frame | 5.9 / 6.2 / 10.1 us (min / mean / max) |
+| Send call, until the frame has left the MAC | 44.6 / 45.3 / 106.1 us |
+| Processor | 16 % busy with the stream (17 % while the shell was read every two seconds), 2 % without |
+| gPTP beside it, 5 minutes | the board's port SLAVE and asCapable in 121 of 121 readings, the peer's asCapable in 150 of 150; path delay as without the stream |
+| Received, two captures of 100,000 frames | the second has every sequence number and every timestamp in step; the first lacks three frames, 1.5 ms after it began, which the board counted as sent (see below); every tone within 0.00002 Hz of its frequency by the stream's own sample clock, and at -20.000 dBFS |
+| Gap between frames, peer's hardware timestamps | 78.8 / 147.7 / 170.9 us (min / median / max): two periods of the timer for 48.6 % of the frames (median 99.5 us) and three for 51.4 % (median 149.0 us) |
+| `avtp_timestamp` less arrival, peer's hardware timestamps | 1.427 / 1.800 / 2.014 ms and 1.468 / 1.857 / 2.443 ms |
 
-Two things these numbers show:
+Three things these numbers show:
 
-- The limit on lateness is one opportunity period, and the timer's period
-  is 99.3 us of gPTP time on this board (its system clock is 0.7 % fast).
-  A launch time that falls just after an opportunity is seen at the next
-  one, and a wake that is a microsecond late takes it over the limit. That
-  is where the dropped packets come from; the processor is not short.
+- With the timer at 100 us and the limit at one period, 0.02 % to 0.03 %
+  of the launch times were dropped: the timer's period is 0.7 % short of
+  its name in gPTP time on this board (its system clock is fast), so a
+  launch time that fell just after an opportunity was seen a period
+  later, and a wake a microsecond late took it over the limit. With a
+  period of 50 us under the same 100 us limit none is dropped.
+- A send takes about as long as the timer's period, so the opportunity
+  after a packet's own is taken late, when the send returns. No packet is
+  due at that one. Sixteen sends in 309 s ran past two opportunities
+  (the longest took 106 us); no packet was dropped for it.
+- The three frames the first capture lacks are most likely the capture's
+  own doing: starting it changes the peer's hardware timestamp filter,
+  the frames are missing 1.5 ms after its first frame, and the board
+  counted no drop and no send error. That was not proven.
 - The board's clock does not hold the grandmaster's time closely. Read
   from the board's Pdelay responses against the peer's hardware
   timestamps, once a second for a minute, the board's clock less the

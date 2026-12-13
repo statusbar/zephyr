@@ -9,11 +9,14 @@
 /// The stream's packets have launch times on a fixed grid of gPTP time. A
 /// timer on any local clock gives opportunities to transmit, more often
 /// than the grid's interval. At an opportunity the schedule is told the gPTP
-/// time. A packet whose launch time has come is sent at that opportunity. A
-/// packet that was not sent at the first opportunity after its launch time
-/// (it is more than one opportunity period late) is never sent, and is
-/// counted. So gPTP time alone sets the packet rate, and the timer's own
-/// rate and its error do not matter while it is faster than the grid.
+/// time. A packet whose launch time has come is sent at that opportunity,
+/// so its departure is quantized to the timer: it leaves at the first
+/// opportunity at or after its launch time. A packet found a whole late
+/// limit or more after its launch time is never sent, and is counted. The
+/// limit is longer than the timer's period, and the difference is the
+/// budget for an opportunity that comes late. So gPTP time alone sets the
+/// packet rate, and the timer's own rate and its error do not matter while
+/// it is faster than the grid.
 ///
 /// Nothing here reads a clock.
 
@@ -38,9 +41,11 @@ class LaunchSchedule
     /// the clock and no lateness: the grid is taken up again from that time.
     static constexpr int64_t STEP_NS = 1'000'000'000;
 
-    constexpr LaunchSchedule(int64_t const interval_ns, int64_t const opportunity_ns) noexcept
+    /// @p late_limit_ns is under @p interval_ns, so no opportunity has two
+    /// packets to send.
+    constexpr LaunchSchedule(int64_t const interval_ns, int64_t const late_limit_ns) noexcept
         : interval_ns_{interval_ns}
-        , opportunity_ns_{opportunity_ns}
+        , late_limit_ns_{late_limit_ns}
     {
     }
 
@@ -49,8 +54,9 @@ class LaunchSchedule
     constexpr void start(int64_t const now_ns) noexcept { next_ns_ = (now_ns / interval_ns_ + 2) * interval_ns_; }
 
     /// Told the time at an opportunity: the packet to send now, if one is
-    /// due. At most one is, since the opportunity period is under the
-    /// interval. Packets whose one opportunity has passed are counted here.
+    /// due. At most one is, since the late limit is under the interval.
+    /// Packets found the late limit or more after their launch time are
+    /// counted here.
     [[nodiscard]] constexpr auto due(int64_t const now_ns) noexcept -> std::optional<Launch>
     {
         int64_t late_ns = now_ns - next_ns_;
@@ -58,13 +64,13 @@ class LaunchSchedule
             restart_after_step(now_ns);
             return std::nullopt;
         }
-        if (late_ns > opportunity_ns_) {
+        if (late_ns >= late_limit_ns_) {
             late_ns = skip_missed(late_ns);
         }
         return late_ns < 0 ? std::nullopt : std::optional<Launch>{take(late_ns)};
     }
 
-    /// Packets not sent because their opportunity had passed.
+    /// Packets not sent because they were found too late.
     [[nodiscard]] constexpr auto dropped() const noexcept -> uint32_t { return dropped_; }
     /// The latest that any of them was found.
     [[nodiscard]] constexpr auto dropped_late_max_ns() const noexcept -> int64_t { return dropped_late_max_ns_; }
@@ -85,12 +91,12 @@ class LaunchSchedule
         start(now_ns);
     }
 
-    /// Pass over every launch time that is more than one opportunity period
-    /// before now, @p late_ns after the next one. Returns how late the first
-    /// launch time left is: negative when it has not come yet.
+    /// Pass over every launch time that is the late limit or more before
+    /// now, @p late_ns after the next one. Returns how late the first launch
+    /// time left is: negative when it has not come yet.
     [[nodiscard]] constexpr auto skip_missed(int64_t const late_ns) noexcept -> int64_t
     {
-        int64_t const missed = (late_ns - opportunity_ns_ - 1) / interval_ns_ + 1;
+        int64_t const missed = (late_ns - late_limit_ns_) / interval_ns_ + 1;
         dropped_ += static_cast<uint32_t>(missed);
         dropped_late_max_ns_ = std::max(dropped_late_max_ns_, late_ns);
         next_ns_ += missed * interval_ns_;
@@ -107,7 +113,7 @@ class LaunchSchedule
     }
 
     int64_t interval_ns_;
-    int64_t opportunity_ns_;
+    int64_t late_limit_ns_;
     int64_t next_ns_{0};
     uint32_t slot_{0};
     uint32_t dropped_{0};

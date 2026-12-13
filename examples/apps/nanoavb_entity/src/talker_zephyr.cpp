@@ -5,13 +5,20 @@
 /// transmit path, started and stopped by hand.
 ///
 /// Timing (launch_schedule.hpp): a kernel timer wakes the talker's thread
-/// every 100 us of the system clock. That is an opportunity to transmit and
+/// every 50 us of the system clock. That is an opportunity to transmit and
 /// nothing more: the system clock's rate and its error do not set the
 /// stream's rate. At each opportunity the thread reads gPTP time from the
 /// MAC's PTP clock, which Zephyr's gPTP stack keeps on the grandmaster's
 /// time, and sends the packet whose launch time has come. Launch times are
-/// the multiples of 125 us of gPTP time. A packet's avtp_timestamp is its
-/// launch time plus 2 ms.
+/// the multiples of 125 us of gPTP time, so a packet leaves at the first
+/// opportunity at or after its launch time, 100 us and 150 us after the
+/// one before it in turn. A packet's avtp_timestamp is its launch time
+/// plus 2 ms, whichever opportunity sent it.
+///
+/// A send takes about as long as the timer's period, so the opportunity
+/// after a packet's own comes while the thread is still in the driver, and
+/// is taken as soon as the send returns. No packet is due at that one: the
+/// next launch time is 75 us or more after the opportunity that sent.
 ///
 /// Sending: one net_pkt is allocated when the talker is prepared and used
 /// for every frame. The frame is copied into it and it goes to the Ethernet
@@ -54,9 +61,18 @@ using ieee::Eui48;
 /// Class A: 8000 packets in a second of gPTP time.
 constexpr int64_t LAUNCH_INTERVAL_NS = 125'000;
 /// The timer's period, in the system clock's microseconds.
-constexpr int OPPORTUNITY_US = 100;
-constexpr int64_t OPPORTUNITY_NS = int64_t{OPPORTUNITY_US} * 1000;
+constexpr int OPPORTUNITY_US = 50;
+/// A packet found this long after its launch time, in gPTP time, is not
+/// sent: two periods of the timer. A launch time that falls just after an
+/// opportunity is seen one period later, so the budget for a wake that
+/// comes late is this limit less one period, about 50 us.
+constexpr int64_t LATE_LIMIT_NS = 100'000;
 constexpr int64_t PRESENTATION_OFFSET_NS = 2'000'000;
+
+// K_USEC() rounds up to whole ticks of the kernel: a tick the period is no
+// multiple of would stretch it without a word.
+static_assert(int64_t{CONFIG_SYS_CLOCK_TICKS_PER_SEC} * OPPORTUNITY_US % 1'000'000 == 0,
+              "the timer's period must be whole ticks: see CONFIG_SYS_CLOCK_TICKS_PER_SEC in gptp-zephyr.conf");
 
 constexpr uint32_t COMMAND_START = 1U << 0;
 constexpr uint32_t COMMAND_STOP = 1U << 1;
@@ -97,7 +113,7 @@ Addresses addresses;
 struct Talker
 {
     app::AafToneFrame frame{};
-    app::LaunchSchedule schedule{LAUNCH_INTERVAL_NS, OPPORTUNITY_NS};
+    app::LaunchSchedule schedule{LAUNCH_INTERVAL_NS, LATE_LIMIT_NS};
     app_talker_stats stats{};
     app_talker_stats taken{};
     net_if* iface{nullptr};
@@ -186,10 +202,20 @@ void send(Talker& t, app::Launch const& launch)
     record_sent(t.stats, launch, filled - begun, k_cycle_get_32() - filled);
 }
 
+/// Periods of the timer that ended with the thread not yet awake for the
+/// one before: @p expired is the timer's count since it was last asked.
+void count_missed(app_talker_stats& stats, uint32_t const expired)
+{
+    if (expired > 1) {
+        stats.missed_opportunities += expired - 1;
+    }
+}
+
 /// Told the time, the schedule names the packet that is due, if one is.
 void opportunity(Talker& t)
 {
     ++t.stats.opportunities;
+    count_missed(t.stats, k_timer_status_get(&opportunity_timer));
     auto const launch = t.schedule.due(gptp_now_ns(t));
     if (launch) {
         send(t, *launch);
