@@ -42,15 +42,20 @@ statusbar_logging_config_header(${CMAKE_CURRENT_BINARY_DIR}/statusbar-generated)
 target_include_directories(
   app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/statusbar-generated)
 
-# The entity's gPTP: one of two source files, chosen by the configuration and
-# not by a conditional inside either.
+# The entity's gPTP and its talker: each is one of two source files, chosen by
+# the configuration and not by a conditional inside either. The talker sends on
+# gPTP time from the MAC's PTP clock, which only Zephyr's stack keeps.
 if(CONFIG_NET_GPTP)
   # Zephyr's gPTP data sets are in a header of its own subsystem, written for C:
   # one C file reads them. Zephyr's net shell includes them the same way.
-  target_sources(app PRIVATE src/gptp_zephyr.cpp src/gptp_zephyr_state.c)
+  target_sources(app PRIVATE src/gptp_zephyr.cpp src/gptp_zephyr_state.c
+                             src/talker_zephyr.cpp)
   target_include_directories(app PRIVATE ${ZEPHYR_BASE}/subsys/net/l2)
+  if(CONFIG_SHELL)
+    target_sources(app PRIVATE src/talker_shell.c)
+  endif()
 else()
-  target_sources(app PRIVATE src/gptp_own.cpp)
+  target_sources(app PRIVATE src/gptp_own.cpp src/talker_none.cpp)
 endif()
 
 set(core ${STATUSBAR_CORE}/statusbar)

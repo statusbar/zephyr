@@ -10,10 +10,11 @@
 /// for its ethertype. The talker's destination address comes from MAAP
 /// (TalkerAddress), as Milan v1.3 4.3.3.1 has it.
 ///
-/// It moves no audio: the streams are declared and connectable, and nothing
-/// fills or drains them.
+/// ACMP moves no audio yet: the streams are declared and connectable. With
+/// Zephyr's gPTP the talker's stream can be started by hand (app_talker.hpp).
 
 #include "app_gptp.hpp"
+#include "app_talker.hpp"
 
 #include "statusbar/atdecc/atdecc.hpp"
 #include "statusbar/avtp/avtp_maap_handler.hpp"
@@ -179,9 +180,13 @@ void fill_model(nanoavb::EntityModel& model, Eui64 const& entity_id)
 
 constexpr uint16_t STREAM_VLAN = 2;
 
+/// The talker's stream ID: the interface's MAC address, which the entity ID
+/// was made from (entity_id_of), and the unique ID 0.
 [[nodiscard]] auto talker_stream_id(Eui64 const& entity_id) -> Eui64
 {
-    return Eui64{}.from_uint64(entity_id.to_uint64() & ~uint64_t{0xFF});
+    uint64_t const id = entity_id.to_uint64();
+    uint64_t const mac = ((id >> 40) << 24) | (id & 0xFF'FFFF);
+    return Eui64{}.from_uint64(mac << 16);
 }
 
 /// Class A on VLAN 2. The talker's address is MAAP's (TalkerAddress); until
@@ -246,13 +251,20 @@ class TalkerAddress
     void on_acquired(Eui48 const& start, int64_t const now_ns)
     {
         Eui48 const address = avtp::maap_block_address(start, 0);
-        (void)components_.configure_talker_stream(0, stream_id_, address, STREAM_VLAN);
+        use_address(address);
         components_.msrp_handler.set_talker_addresses_valid(true);
         ready_ = true;
         printk("maap: talker address %s\n", ieee::to_string(address).c_str());
         if (!adp_started_) {
             adp_started_ = components_.adp_advertiser.start(now_point(now_ns)).has_value();
         }
+    }
+
+    /// The stream's destination, for ACMP and MSRP and for the talker itself.
+    void use_address(Eui48 const& address)
+    {
+        (void)components_.configure_talker_stream(0, stream_id_, address, STREAM_VLAN);
+        app::talker_configure(address, interface_mac());
     }
 
     /// A conflict took the address: nothing is handed out until one is defended again.

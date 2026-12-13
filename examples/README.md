@@ -107,8 +107,9 @@ small differences.
 
 A minimal AVB entity: one AAF talker and one AAF listener (8 channels,
 96 kHz, class A), with ADP, ACMP, AEM, MSRP, MVRP, MAAP and gPTP on one
-MessageReactor, from statusbar core and avb. It moves no audio:
-the streams are declared and connectable, and nothing fills or drains them.
+MessageReactor, from statusbar core and avb. ACMP moves no audio yet: the
+streams are declared and connectable. With Zephyr's gPTP the talker's stream
+can be started by hand (see "The talker's stream" below).
 
 ```
 west build -b nucleo_h753zi -d build-entity \
@@ -173,21 +174,80 @@ Two more configuration files go with `gptp-zephyr.conf`:
   It needs the bench patch in `patches/zephyr-4.5.0` (see
   [docs/GPTP_PHY_LATENCY.md](../docs/GPTP_PHY_LATENCY.md)). Without the
   patch leave it out: Kconfig refuses options it does not know.
-- `bench-shell.conf`: the shell on the console, for `net gptp 1`.
+- `bench-shell.conf`: the shell on the console, for `net gptp 1` and the
+  `talker` commands.
 
 What `west build` reports for nucleo_h753zi, built on 2026-12-12 from core
 9afe190 and avb cf21e77e with Zephyr 4.5.0 and Zephyr SDK 1.0.1:
 
 | Build | Flash | RAM |
 |---|---:|---:|
-| the statusbar slave port (the default) | 319,408 B | 181,348 B |
-| `gptp-zephyr.conf` and the latency file | 322,188 B | 200,228 B |
-| the same with `bench-shell.conf` | 411,696 B | 207,140 B |
+| the statusbar slave port (the default) | 319,456 B | 181,348 B |
+| `gptp-zephyr.conf` and the latency file | 330,264 B | 207,524 B |
+| the same with `bench-shell.conf` | 421,472 B | 214,500 B |
 
-Zephyr's stack costs 2.8 KB of flash over the statusbar port, which it
-replaces. Of the 18.9 KB of RAM, part is the stack's own and part is the
+Zephyr's stack and the talker cost 10.8 KB of flash over the statusbar
+port. Of the 26.2 KB of RAM, 7.3 KB is the talker's (its sine table, its
+thread's stack and its frame), and the rest is the stack's own and the
 larger packet and buffer pools `gptp-zephyr.conf` asks for; the pool sizes
 were doubled as a margin and have not been trimmed.
+
+#### The talker's stream
+
+With Zephyr's gPTP the entity can send its AAF stream: a first test of the
+transmit path, started and stopped by hand on the shell (`talker start`,
+`talker stop`; `talker stats` prints the counters and clears them). ACMP
+does not start it yet, and no Talker Advertise is declared for it.
+
+- The stream: AAF, 96 kHz, 32-bit integer samples, 8 channels, 12 samples
+  in an AVTPDU, VLAN 2 with priority 3; a 426 octet frame before its FCS,
+  8000 of them in a second. The stream ID is the interface's MAC address
+  and the unique ID 0. The destination is the address MAAP defended. The
+  channels carry tones of 1000 Hz to 1007 Hz at -20 dBFS, from an integer
+  sine table (`src/aaf_tone_frame.hpp`). The tone generator of the Linux
+  tone entity is not used yet.
+- Timing (`src/launch_schedule.hpp`): packets have launch times on a
+  125 us grid of gPTP time, and `avtp_timestamp` is the launch time plus
+  2 ms. A kernel timer gives an opportunity to transmit every 100 us of the
+  system clock. At an opportunity the talker reads gPTP time from the
+  MAC's PTP clock and sends the packet whose launch time has come. A packet
+  found more than one opportunity period after its launch time is not sent
+  and is counted; its sequence number and its samples are skipped. The
+  system clock's error does not set the stream's rate.
+- Sending (`src/talker_zephyr.cpp`): one `net_pkt`, allocated once, is
+  refilled for every frame and handed to the Ethernet driver's send
+  function with the interface's transmit lock held. Nothing on that path
+  allocates or prints. The STM32 driver returns when the frame has left
+  the MAC, so the talker's thread sleeps for the frame's time on the wire.
+
+Measured on 2026-12-12 on a NUCLEO-H753ZI, one metre of cable to a ptp4l
+grandmaster, which captured the stream:
+
+| | |
+|---|---|
+| Sent, 307 s | 2,455,040 of 2,455,724 launch times; 684 dropped (0.028 %), each found 100 us to 118 us late; no send errors |
+| Lateness of a sent packet | 15 ns / 49.6 us / 99.995 us (min / mean / max), even over 0 to 99.3 us |
+| Filling a frame | 5.8 / 6.2 / 9.7 us (min / mean / max) |
+| Send call, until the frame has left the MAC | 44.3 / 45.1 / 75.8 us |
+| Processor | 16 % busy with the stream, 2 % without |
+| gPTP beside it, 5 minutes | the board's port SLAVE and asCapable in 120 of 120 readings, the peer's asCapable in 150 of 150; path delay as without the stream |
+| Received, two captures of 100,000 frames | sequence and timestamps in step but for 17 and 22 dropped launch times; every tone within 0.00002 Hz of its frequency by the stream's own sample clock, and at -20.000 dBFS |
+| Gap between frames, peer's hardware timestamps | 76.8 / 99.6 / 304.9 us (min / median / max): one opportunity period, two where no packet was due, three where one was dropped |
+| `avtp_timestamp` less arrival, peer's hardware timestamps | 1.459 / 1.821 / 2.440 ms |
+
+Two things these numbers show:
+
+- The limit on lateness is one opportunity period, and the timer's period
+  is 99.3 us of gPTP time on this board (its system clock is 0.7 % fast).
+  A launch time that falls just after an opportunity is seen at the next
+  one, and a wake that is a microsecond late takes it over the limit. That
+  is where the dropped packets come from; the processor is not short.
+- The board's clock does not hold the grandmaster's time closely. Read
+  from the board's Pdelay responses against the peer's hardware
+  timestamps, once a second for a minute, the board's clock less the
+  grandmaster's was -485 us to +402 us with the stream running and
+  -620 us to +547 us with it stopped. `avtp_timestamp` carries that error:
+  with a perfect clock it would be about 1.9 ms ahead of arrival.
 
 ## Platform choices
 
