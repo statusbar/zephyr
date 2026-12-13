@@ -11,6 +11,38 @@ code. The target board is the NUCLEO-H753ZI (Cortex-M7).
   state machine engine, Ethernet frame parsing, and raw and hardware
   timestamped Layer 2 receive and transmit.
 
+## Status: experimental and incomplete
+
+Everything here is bench work in progress. Read it as a record of what has
+been tried on one board, and expect it to change.
+
+- **Nothing here goes through CI.** The CI machine has no Zephyr workspace,
+  so no change to this repository is built or tested there, and changes
+  land without the gates the other statusbar repositories pass. The house
+  rules that clang-tidy checks elsewhere (a block of at most six
+  statements, no `Status` cast to void without a reason) are kept by hand
+  here and checked by no tool.
+- **What a change does get:** a build by hand for nucleo_h753zi and for
+  QEMU's mps2/an385 against core and avb, and a run on the one board on
+  the bench. The notes in `docs/` say what was measured and what was not.
+- **The entity is not a usable AVB device yet.**
+  - Its talker's stream is started and stopped by hand on the shell. ACMP
+    does not start it, and no MSRP Talker Advertise is declared for it.
+  - Its listener receives no audio.
+  - The talker's timing is a grid of gPTP time. There is no media clock, no
+    CRF in either direction, and the tu bit is never set.
+  - It has been run against one Linux peer over a direct cable: no AVB
+    bridge, no other vendor's controller, talker or listener, and no
+    conformance test.
+- **gPTP is Zephyr 4.5.0's own stack, patched** (`patches/zephyr-4.5.0`),
+  as a slave only. The PHY latency values are estimates. On this board its
+  time wanders about 0.6 ms either side of the grandmaster's, and the cause
+  is not found.
+- **The board's reference clock is 0.6 % to 0.7 % off** as shipped, far
+  outside what IEEE 802.1AS allows. Nothing here fixes that.
+
+## Building
+
 Set up once with `examples/setup.sh` (Python venv, west, the Zephyr tree
 and the ARM SDK, in `~/zephyrproject`). Then:
 

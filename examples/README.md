@@ -111,6 +111,9 @@ MessageReactor, from statusbar core and avb. ACMP moves no audio yet: the
 streams are declared and connectable. With Zephyr's gPTP the talker's stream
 can be started by hand (see "The talker's stream" below).
 
+This entity is experimental and incomplete, and no change to it goes
+through CI: see "Status" in the [top README](../README.md).
+
 ```
 west build -b nucleo_h753zi -d build-entity \
       <umbrella>/zephyr/examples/apps/nanoavb_entity
