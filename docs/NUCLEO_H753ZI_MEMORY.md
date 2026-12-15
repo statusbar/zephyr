@@ -2,6 +2,61 @@
 
 ## Summary
 
+- **Where it stands.** The tones entity, with one 8 channel AAF stream and
+  one CRF stream each way at 48 kHz, takes 525 KB of flash and 293 KB of
+  main RAM. That is 25 % and 56 % of the chip's. With the bench shell it is
+  571 KB and 300 KB.
+- **Before the memory work** the bench build took 1,052 KB of flash and
+  522 KB of main RAM, which was 99.5 % full.
+- **What made the difference:** std::format, iostreams and locales no
+  longer linked; a 48 kHz model with one AAF input; a malloc arena sized
+  from its measured peak; and control frames that travel in pool blocks in
+  SRAM1, in place of queues of whole frames in main RAM.
+- **Nothing allocates once the entity runs.** A guard panics if anything
+  does, so the heap's peak is its size at start: 25,576 B.
+- **Still idle:** ITCM (64 KB), SRAM2 (128 KB), SRAM4 (64 KB) and most of
+  DTCM (128 KB).
+
+The first section has today's figures. The rest is the account made on
+2026-12-13, before the changes, kept for its method and its proposals.
+
+## Today, 2026-12-14
+
+From the linker's map and `entity memory`, with the default model
+(`audio-tones-aaf-48k-mac`).
+
+| Region | Size | Plain build | With `bench.conf` |
+|---|---:|---:|---:|
+| Flash | 2 MB | 524,572 B (25 %) | 570,956 B (27 %) |
+| Main RAM (AXI SRAM) | 512 KB | 293,316 B (56 %) | 300,356 B (57 %) |
+| DTCM | 128 KB | 7,488 B | 7,488 B |
+| SRAM1 | 128 KB | 51,968 B | 51,968 B |
+| SRAM3 | 32 KB | all reserved | all reserved |
+| ITCM, SRAM2, SRAM4 | 64, 128, 64 KB | 0 | 0 |
+
+SRAM1 holds the MAC's receive buffers (36,864 B) and the blocks the control
+frames travel in (15,104 B). Zephyr's linker section reserves all of SRAM3;
+our driver keeps its descriptors (512 B) and send buffers (12,288 B) there.
+
+What is in main RAM, bench build:
+
+| Bytes | What | Sized by |
+|---:|---|---|
+| 196,608 | the entity's room | `APP_ENTITY_ROOM_BYTES`; 183,472 used |
+| 32,768 | the malloc arena | `prj.conf`; 25,576 at most |
+| 16,976 | the media step's state, the received streams' ring in it | |
+| 16,512 | the main thread's stack (the control thread) | 12,096 used |
+| 8,320 | the loop's stack | 1,384 used |
+| 29,172 | everything else, the shell's 4 KB stack included | |
+
+The model with two AAF inputs (`APP_MODEL_BIN`) takes 212,528 B of the
+room and needs `-DAPP_ENTITY_ROOM_BYTES=229376`. Its main RAM is then
+333,124 B with `bench.conf`.
+
+## The account of 2026-12-13
+
+Everything from here on describes the build before the changes.
+
 - **What this is.** Step 7 of the optimization plan (umbrella
   `docs/ZEPHYR_OPTIMIZATION_PLAN_2026-12-13.md`). It is a measured
   account of where the tones entity's memory goes, made before any memory
@@ -33,7 +88,7 @@
   locales, iostreams and floating-point formatting. One fstream in the
   identify LED's code pulls them in, and that code does nothing on this
   board.
-- **Cheap wins found** (none made yet):
+- **Cheap wins found** (none made at the time):
   - the queues and the frame store sit in initialised data, so their
     53 KB is stored in flash as well and copied at start;
   - the malloc arena is 23 KB over its peak;
@@ -203,7 +258,7 @@ right after start would confirm it.
 
 ## A proposed placement
 
-Nothing has moved yet. Each move needs a measurement.
+This was the proposal; not every move was made.
 
 | What | Now | Proposed | Why |
 |---|---|---|---|

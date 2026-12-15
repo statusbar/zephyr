@@ -107,7 +107,7 @@ and audio (`../../../../audio`). Those three take other paths:
 | `apps/l2_tx_gptp/` | Sends a hand-built 802.1AS two-step Sync once a second and prints the MAC's hardware TX timestamp. It uses Zephyr only, no statusbar code. |
 | `apps/eth_port_demo/` | Drives core's `net::ZephyrEthPort` through the generic `EthernetPort` helpers: sends a VLAN-tagged AVTP test frame once a second with `send_frame()` and prints each received frame and its timestamp from `rx_guard()`. |
 | `apps/nanoavb_entity/` | A minimal AVB entity on Zephyr's network stack (below). |
-| `apps/tones_entity/` | avb's tones entity, a Milan AVB device on our own MAC driver and loop (below). |
+| `apps/tones_entity/` | avb's tones entity, an AVB device on our own MAC driver and loop (below). |
 | `apps/eth_loop/` | The bench app of our own MAC driver and loop: test streams to and from a Raspberry Pi 5, and gPTP ([its README](apps/eth_loop/README.md)). |
 
 ### Footprint
@@ -117,7 +117,8 @@ Zephyr 4.5.0, its patches and Zephyr SDK 1.0.1, from core 2307bcc,
 audio bafd2b6 and avb 2c69b5bb (`tones_entity` needs avb changes that are
 not in avb's main branch yet). `eth_port_demo` does not build against
 that core, whose `net/net_posix_util.hpp` includes `net/if.h`, which
-Zephyr does not have; its line is from 2026-12-05. `setup.sh` takes whatever Zephyr and SDK are current, so
+Zephyr does not have; its line is from 2026-12-05. The `tones_entity` line
+is from later the same day, with its one-input model. `setup.sh` takes whatever Zephyr and SDK are current, so
 expect small differences.
 
 | App | Flash | RAM |
@@ -132,7 +133,7 @@ expect small differences.
 | `eth_port_demo` | 133,768 B | 38,300 B |
 | `eth_loop` | 144,704 B | 143,872 B, plus 51,968 B of SRAM1 and 116,992 B of DTCM (the bench's PC sampler) |
 | `nanoavb_entity` | 309,400 B | 181,476 B, 64 KB of it the malloc arena |
-| `tones_entity` | 524,740 B | 317,380 B, 224 KB of it the entity's room and 32 KB the malloc arena; plus 51,968 B of SRAM1 and 7,488 B of DTCM |
+| `tones_entity` | 524,572 B | 293,316 B, 192 KB of it the entity's room and 32 KB the malloc arena; plus 51,968 B of SRAM1 and 7,488 B of DTCM |
 
 RAM here is the main 512 KB bank. The MAC driver's receive buffers and
 control frame pools are in SRAM1, its send buffers in SRAM3, and the
@@ -140,10 +141,12 @@ loop's probes in DTCM, banks of their own.
 
 ### tones_entity
 
-avb's tones entity (`AvbEntityTones`) made from the `audio-tones-aaf-48k`
-model, linked into flash: a Milan AVB device at 48 kHz whose AAF output
-carries eight tones, with its two AAF inputs mixed into them, and a CRF
-input and output. ACMP starts and stops its streams and MSRP declares
+avb's tones entity (`AvbEntityTones`) made from the
+`audio-tones-aaf-48k-mac` model, linked into flash: an AVB device at 48 kHz
+whose AAF output carries eight tones with its AAF input mixed into them,
+and a CRF input and output. The AAF input's channel mappings are fixed in
+the model, which a Mac needs; a controller cannot change them, so the
+input is not a full Milan listener. ACMP starts and stops its streams and MSRP declares
 them. It runs on our own MAC driver and loop (`lib/`), with no Zephyr
 networking, and avb's gPTP port on the MAC's stamps; the board's RC clock
 is corrected by its 32.768 kHz watch crystal. `src/main.cpp` says how it
@@ -158,9 +161,14 @@ west flash -r openocd -d build-tones
 
 `-- -DEXTRA_CONF_FILE=bench.conf` adds the shell on the console
 (`entity ...`, `eth ...`), and `-DAPP_BENCH=ON` the bench's instruments.
-`-DAPP_MODEL_BIN=<model.bin>` serves another compiled model, such as
-avb's 96 kHz one (`entity_audio_tones_aaf.bin`), which has twice the
-samples in each packet.
+`-DAPP_MODEL_BIN=<model.bin>` serves another compiled model:
+
+- avb's `entity_audio_tones_aaf_48k.bin` has two AAF inputs, one of them a
+  Milan input with mappings a controller can change. It needs
+  `-DAPP_ENTITY_ROOM_BYTES=229376`, and mixing both inputs keeps the
+  processor about 96 % busy, so it serves as a stress test.
+- avb's `entity_audio_tones_aaf.bin` is the 96 kHz model, with twice the
+  samples in each packet.
 
 ### nanoavb_entity
 

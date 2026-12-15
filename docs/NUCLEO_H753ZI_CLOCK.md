@@ -29,7 +29,7 @@
 Measured on 2026-12-12: the MCU's reference clock on our board runs about
 0.7 % fast. IEEE 802.1AS asks for a local clock within 100 ppm, which is
 0.01 %. This note says where the error comes from and what can be done about
-it. Nothing here has been tried yet.
+it. Option 4 is in use; options 1 to 3 have not been tried.
 
 ## What was measured
 

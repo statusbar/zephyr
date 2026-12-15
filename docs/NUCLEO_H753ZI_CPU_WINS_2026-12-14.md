@@ -39,6 +39,9 @@
 - **Delay through the board:** a cut in the input shows in the output
   995,359 ns later, the same in 5 of 5 repeats: D = 48 frames (1 ms) less
   4,641 ns of grid phase.
+- **The board now has one AAF stream each way.** With a Mac's stream mixed
+  into its tones the processor is 74 % busy, against 96 % with two, and no
+  packet goes out late ([below](#one-aaf-stream-each-way)).
 - **Open:** the 64-bit divisions (next_departure, the listener's
   nominal step, the presentation queue), and std::filesystem (7.6 KB,
   the state directory).
@@ -142,7 +145,8 @@ form of `avb_entity_state_dir.hpp` would drop it.
 
 The received frame costs 27.4 µs against 16.0 µs with one input. The
 Pi sends one stream, bound to both inputs, so each frame is decoded and
-gathered twice; that is the likely cause, not yet profiled. 
+gathered twice; that is the likely cause, not yet profiled.
+
 ### Ten minutes (Test 2)
 
 The same, for 600 s:
@@ -162,3 +166,40 @@ The loop's 50 µs wake timer ran late on 3.87 million of 13.6 million
 wakes: a wake that makes a packet takes 58 µs on average, more than the
 timer's period. The 125 µs packet cadence holds, since no packet went out
 late, but nothing is left for a third input or a busier control thread.
+
+## One AAF stream each way
+
+Two inputs left the board 4 % of its time. Its default model is now avb's
+`audio-tones-aaf-48k-mac`: one AAF stream and one CRF stream each way. The
+two-input model stays as a build option, for a stress test.
+
+Measured against a Mac cabled to the board, the bench shell built in. The
+Mac's clock followed the board's AAF stream, the board's input was locked
+and mixed, and no CRF arrived. The two-input figures are from the same
+setup earlier the same day, with both of the Mac's streams in and no CRF. Their
+wake times come from a build that also recorded the CRF input's stamps,
+which read 960 per 1000.
+
+| | Two AAF in | One AAF in |
+|---|---:|---:|
+| busy share | 957 per 1000 | 736 per 1000 |
+| a wake's work, mean | 53 µs | 33 µs |
+| a wake's work, most | 116 µs | 89 µs |
+| packets late | 0 | 0 |
+| the entity's room, used | 212,528 B | 183,472 B |
+| main RAM | 333,124 B | 300,356 B |
+| flash | 571,972 B | 570,956 B |
+
+With one input a packet's work began 25 µs after it was due on average, and
+51 µs at most. That run was 35 s.
+
+Bursts of 500, 1,000 and 2,000 control frames, three of each, were sent at
+the board while it streamed. No packet was dropped late, no received stream
+frame was lost, and the latest packet still began 51 µs after it was due.
+The Mac logged no fault. The two-input build lost up to 1,300 received
+frames in the same test, and its latest packet began about 137 µs after it
+was due.
+
+**Open:** each time the Mac connects, about 1,050 of its first AAF frames
+are counted out of sequence and too early. Then the counts stop and the
+stream is clean. The cause is not known.

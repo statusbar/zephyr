@@ -5,13 +5,15 @@ with the CMake preset that picks the Zephyr versions of core's platform
 code. The target board is the NUCLEO-H753ZI (Cortex-M7).
 
 - The main example, `examples/apps/tones_entity`, is an AVB device: avb's
-  entity kit with its eight tones, serving the 48 kHz version of the
-  Raspberry Pi 5's tones model (`audio-tones-aaf-48k`), a Milan entity
-  whose two AAF inputs are mixed into its tones. ACMP starts and stops
-  its streams and MSRP declares them. It runs on our own MAC driver and
+  entity kit with its eight tones at 48 kHz, one AAF stream each way and a
+  CRF stream each way. What its AAF input receives is mixed into the
+  tones. The model is avb's `audio-tones-aaf-48k-mac`, whose AAF input has
+  fixed channel mappings, the kind a Mac can use; a controller cannot
+  remap it, as a Milan listener's can be. ACMP starts and stops its
+  streams and MSRP declares them. It runs on our own MAC driver and
   loop (`examples/lib`), with no Zephyr networking, avb's gPTP port on the
   MAC's stamps, and the board's clock corrected by its watch crystal. It
-  takes about 525 KB of flash and 317 KB of RAM, the entity's room and a
+  takes about 525 KB of flash and 293 KB of RAM, the entity's room and a
   32 KB heap included. It needs avb changes that are not yet in avb's main
   branch.
 - `examples/apps/nanoavb_entity` is the minimal AVB entity, with one
@@ -106,9 +108,12 @@ Notes from the bench:
 - [docs/NUCLEO_H753ZI_CPU.md](docs/NUCLEO_H753ZI_CPU.md): where the loop's
   time goes, part by part and function by function, on today's build and
   the mixer's, and the cheap wins ranked.
+- [docs/NUCLEO_H753ZI_CPU_WINS_2026-12-14.md](docs/NUCLEO_H753ZI_CPU_WINS_2026-12-14.md):
+  those wins made one at a time, each measured, and what the board costs
+  now with one AAF stream each way.
 - [docs/NUCLEO_H753ZI_MEMORY.md](docs/NUCLEO_H753ZI_MEMORY.md): program
-  memory, stacks, static memory and heap, measured under the worst case,
-  and a proposed placement.
+  memory, stacks, static memory and heap: what the board uses now, and the
+  account made before the memory work, with the placement it proposed.
 - [docs/MAC_GPTP_TEST.md](docs/MAC_GPTP_TEST.md): the board against a
   Mac's gPTP and AVB, with and without the watch crystal's correction, and
   why the Mac aborts some of the board's Pdelay answers.
