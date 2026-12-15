@@ -39,6 +39,10 @@ include(${STATUSBAR_CORE}/cmake/platform_choices.cmake)
 statusbar_platform_sources(${STATUSBAR_CORE} platform_sources)
 include(${STATUSBAR_CORE}/cmake/logging.cmake)
 statusbar_logging_config_header(${CMAKE_CURRENT_BINARY_DIR}/statusbar-generated)
+# The headers core's platform choices pick, from a core that has them.
+if(COMMAND statusbar_platform_headers)
+  statusbar_platform_headers(${CMAKE_CURRENT_BINARY_DIR}/statusbar-generated)
+endif()
 target_include_directories(
   app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/statusbar-generated)
 
