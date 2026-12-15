@@ -3,7 +3,7 @@
 #pragma once
 
 /// Bench timers on the Cortex-M7's cycle counter (DWT CYCCNT): where the
-/// loop's and the media step's time goes (docs/ZEPHYR_OPTIMIZATION_PLAN).
+/// loop's and the media step's time goes (docs/NUCLEO_H753ZI_CPU.md).
 ///
 /// A Probe is a named histogram of cycle counts. Each is written by one
 /// thread only, with plain loads and stores, and taken and cleared by the
