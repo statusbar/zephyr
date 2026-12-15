@@ -1,0 +1,23 @@
+/* Copyright 2026 Jeff Koftinoff <jeff.koftinoff@statusbar.com> */
+/* SPDX-License-Identifier: MIT */
+
+/* SRAM1 holds the MAC's frame buffers (lib/h7_mac): non-cacheable, so the
+ * DMA and the processor see the same octets with no cache maintenance.
+ */
+
+#include <zephyr/dt-bindings/memory-attr/memory-attr-arm.h>
+
+&sram1 {
+	compatible = "zephyr,memory-region", "mmio-sram";
+	zephyr,memory-region = "SRAM1";
+	zephyr,memory-attr = <DT_MEM_ARM(ATTR_MPU_RAM_NOCACHE)>;
+};
+
+/* The 32.768 kHz watch crystal (X2): the main clock's rate is measured
+ * against it (lib/own_loop/lse.hpp). The lowest drive level, as ST's
+ * AN2867 advises first.
+ */
+&clk_lse {
+	status = "okay";
+	driving-capability = <0>;
+};
