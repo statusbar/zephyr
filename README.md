@@ -5,11 +5,11 @@ with the CMake preset that picks the Zephyr versions of core's platform
 code. The target board is the NUCLEO-H753ZI (Cortex-M7).
 
 - The main example, `examples/apps/tones_entity`, is an AVB device: avb's
-  entity kit with its eight tones, serving the same `audio-tones-aaf`
-  model as the Raspberry Pi 5's tones entity, a Milan entity whose two
-  AAF inputs are mixed into its tones. ACMP starts and stops its streams
-  and MSRP declares them. It runs on our own MAC driver and loop
-  (`examples/lib`), with no Zephyr networking, avb's gPTP port on the
+  entity kit with its eight tones, serving the 48 kHz version of the
+  Raspberry Pi 5's tones model (`audio-tones-aaf-48k`), a Milan entity
+  whose two AAF inputs are mixed into its tones. ACMP starts and stops
+  its streams and MSRP declares them. It runs on our own MAC driver and
+  loop (`examples/lib`), with no Zephyr networking, avb's gPTP port on the
   MAC's stamps, and the board's clock corrected by its watch crystal. It
   takes about 525 KB of flash and 317 KB of RAM, the entity's room and a
   32 KB heap included. It needs avb changes that are not yet in avb's main

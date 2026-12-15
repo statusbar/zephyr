@@ -140,13 +140,14 @@ loop's probes in DTCM, banks of their own.
 
 ### tones_entity
 
-avb's tones entity (`AvbEntityTones`) made from the `audio-tones-aaf`
-model, linked into flash: a Milan AVB device whose AAF output carries
-eight tones, with its two AAF inputs mixed into them, and a CRF input and
-output. ACMP starts and stops its streams and MSRP declares them. It runs
-on our own MAC driver and loop (`lib/`), with no Zephyr networking, and
-avb's gPTP port on the MAC's stamps; the board's RC clock is corrected by
-its 32.768 kHz watch crystal. `src/main.cpp` says how it is put together,
+avb's tones entity (`AvbEntityTones`) made from the `audio-tones-aaf-48k`
+model, linked into flash: a Milan AVB device at 48 kHz whose AAF output
+carries eight tones, with its two AAF inputs mixed into them, and a CRF
+input and output. ACMP starts and stops its streams and MSRP declares
+them. It runs on our own MAC driver and loop (`lib/`), with no Zephyr
+networking, and avb's gPTP port on the MAC's stamps; the board's RC clock
+is corrected by its 32.768 kHz watch crystal. `src/main.cpp` says how it
+is put together,
 and the notes in `../docs` what was measured.
 
 ```
@@ -158,7 +159,8 @@ west flash -r openocd -d build-tones
 `-- -DEXTRA_CONF_FILE=bench.conf` adds the shell on the console
 (`entity ...`, `eth ...`), and `-DAPP_BENCH=ON` the bench's instruments.
 `-DAPP_MODEL_BIN=<model.bin>` serves another compiled model, such as
-avb's 48 kHz one.
+avb's 96 kHz one (`entity_audio_tones_aaf.bin`), which has twice the
+samples in each packet.
 
 ### nanoavb_entity
 

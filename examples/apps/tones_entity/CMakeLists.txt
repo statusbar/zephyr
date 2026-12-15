@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: MIT
 #
 # The tones entity on Zephyr: the statusbar kit's AvbEntityTones, made from the
-# audio-tones-aaf model, which is linked into flash and read in place. Zephyr
-# has no networking here: the MAC is driven by the loop of lib/own_loop, and the
-# entity's frames come and go through it (core's STATUSBAR_RAWNET=owner and
-# STATUSBAR_ETHERNET_PORTS=driver).
+# audio-tones-aaf-48k model, which is linked into flash and read in place.
+# Zephyr has no networking here: the MAC is driven by the loop of lib/own_loop,
+# and the entity's frames come and go through it (core's STATUSBAR_RAWNET=owner
+# and STATUSBAR_ETHERNET_PORTS=driver).
 #
 # STATUSBAR_CORE, STATUSBAR_AVB and STATUSBAR_AUDIO default to this repository's
 # place in the statusbar tree; name other checkouts with west build ... --
@@ -111,11 +111,12 @@ target_compile_definitions(
   app PRIVATE STATUSBAR_MAX_ENTITY_STREAMS=${STATUSBAR_MAX_ENTITY_STREAMS}
               STATUSBAR_MAX_AVB_INTERFACES=${STATUSBAR_MAX_AVB_INTERFACES})
 
-# The model, linked into flash: avb's tones model as its tests hold it, or
-# another compiled model named on the command line, as the bench names the one
-# the Raspberry Pi 5 it is tested against serves.
+# The model, linked into flash: avb's 48 kHz tones model as its tests hold it,
+# or another compiled model named on the command line. 48 kHz is the default
+# because the board mixes two AAF inputs at that rate with 4 % of its CPU left;
+# at 96 kHz (entity_audio_tones_aaf.bin) each packet holds twice the samples.
 set(APP_MODEL_BIN
-    ${STATUSBAR_AVB}/statusbar/avb_entity/testdata/entity_audio_tones_aaf.bin
+    ${STATUSBAR_AVB}/statusbar/avb_entity/testdata/entity_audio_tones_aaf_48k.bin
     CACHE FILEPATH "the compiled entity model the board serves")
 set(model_bin ${APP_MODEL_BIN})
 
