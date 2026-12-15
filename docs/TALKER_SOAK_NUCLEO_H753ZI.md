@@ -1,5 +1,20 @@
 # The talker on the NUCLEO-H753ZI: one hour of AAF, every frame checked
 
+## Summary
+
+- **What was tested.** Can this small board send a professional audio
+  stream (AVB, 8,000 packets a second) without losing any? One hour, to a
+  Raspberry Pi 5 that checked every packet.
+- **Result: yes.** 28,827,657 packets sent and every one received, in order
+  and on time. The board used about 16 % of its CPU.
+- **The weak point.** The board's network time wandered about 0.6 ms either
+  side of the Pi's. When this was written the cause was unknown. It has
+  since been traced to the board's clock source: see the summary of
+  [NUCLEO_H753ZI_CLOCK.md](NUCLEO_H753ZI_CLOCK.md).
+- **What it did not test.** This was a bare stream, started by hand. No
+  controller connected it, nothing played the audio, and no network switch
+  was in the path.
+
 Run on 2026-12-12. The `nanoavb_entity` example sent its AAF stream for an
 hour to a Raspberry Pi 5 over one metre of cable, with Zephyr 4.5.0's gPTP as
 a slave of the Pi's ptp4l. The board counted every launch time and the Pi

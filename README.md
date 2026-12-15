@@ -7,6 +7,10 @@ code. The target board is the NUCLEO-H753ZI (Cortex-M7).
 - The main example, `examples/apps/nanoavb_entity`, is a minimal AVB
   entity with one talker and one listener. With logging compiled out it
   takes about 296 KB of flash and 110 KB of RAM, plus a 64 KB heap.
+- `examples/apps/tones_entity` runs avb's entity kit with its eight tones,
+  serving the same `audio-tones-aaf` model as the Raspberry Pi 5's tones
+  entity. ACMP starts and stops its streams and MSRP declares them. It needs
+  core and avb changes that are not yet in their main branches.
 - The other apps test one thing each: the status and buffer modules, the
   state machine engine, Ethernet frame parsing, and raw and hardware
   timestamped Layer 2 receive and transmit.
@@ -25,7 +29,7 @@ been tried on one board, and expect it to change.
 - **What a change does get:** a build by hand for nucleo_h753zi and for
   QEMU's mps2/an385 against core and avb, and a run on the one board on
   the bench. The notes in `docs/` say what was measured and what was not.
-- **The entity is not a usable AVB device yet.**
+- **The `nanoavb_entity` app is not a usable AVB device yet.**
   - Its talker's stream is started and stopped by hand on the shell. ACMP
     does not start it, and no MSRP Talker Advertise is declared for it.
   - Its listener receives no audio.
@@ -61,7 +65,7 @@ Read next: [examples/README.md](examples/README.md) for every app, the
 flash runner and the footprint numbers, and core's
 `docs/PLATFORM_CHOICES.md` for the platform options the preset sets.
 
-Three notes from the bench, about gPTP and the talker on this board:
+Notes from the bench:
 
 - [docs/NUCLEO_H753ZI_CLOCK.md](docs/NUCLEO_H753ZI_CLOCK.md): the board's
   reference clock is about 0.7 % off as shipped, why, and the ways to fix it.
@@ -71,6 +75,25 @@ Three notes from the bench, about gPTP and the talker on this board:
 - [docs/TALKER_SOAK_NUCLEO_H753ZI.md](docs/TALKER_SOAK_NUCLEO_H753ZI.md): one
   hour of the entity's AAF stream to a Linux peer with every frame checked,
   and how far the board's gPTP time wanders.
+- [docs/TONES_ENTITY_NUCLEO_H753ZI.md](docs/TONES_ENTITY_NUCLEO_H753ZI.md):
+  the kit's tones entity against a Pi 5, each problem found, its cause, the
+  change and why we chose it.
+- [docs/OWN_ETHERNET_PLAN.md](docs/OWN_ETHERNET_PLAN.md): the next step,
+  our own interrupt-free Ethernet driver run by the media thread, and avb's
+  gPTP port on the MAC's hardware timestamps.
+- [docs/TONES_ENTITY_OWN_LOOP_SOAK.md](docs/TONES_ENTITY_OWN_LOOP_SOAK.md):
+  the tones entity on that driver with the watch crystal: 300 connect
+  cycles and an hour of all four streams, what was left behind, and the
+  tones at the start and the end.
+- [docs/NUCLEO_H753ZI_CPU.md](docs/NUCLEO_H753ZI_CPU.md): where the loop's
+  time goes, part by part and function by function, on today's build and
+  the mixer's, and the cheap wins ranked.
+- [docs/NUCLEO_H753ZI_MEMORY.md](docs/NUCLEO_H753ZI_MEMORY.md): program
+  memory, stacks, static memory and heap, measured under the worst case,
+  and a proposed placement.
+- [docs/MAC_GPTP_TEST.md](docs/MAC_GPTP_TEST.md): the board against a
+  Mac's gPTP and AVB, with and without the watch crystal's correction, and
+  why the Mac aborts some of the board's Pdelay answers.
 
 `nanoavb_entity` can take its gPTP from Zephyr's stack in place of the
 statusbar slave port, and then reports that stack's grandmaster, path delay
@@ -81,14 +104,15 @@ port, or Zephyr's stack" in [examples/README.md](examples/README.md).
 
 | Path | What it is |
 |---|---|
-| `examples/apps/` | the nine Zephyr applications |
+| `examples/apps/` | the ten Zephyr applications |
 | `examples/statusbar-zephyr-platform.cmake` | the preset: core's platform choices for Zephyr, and `STATUSBAR_LOGGING=OFF` |
 | `examples/setup.sh` | one-time Zephyr workspace and SDK setup (Fedora) |
-| `docs/` | bench notes: the board's clock, PHY latency in gPTP, and the talker's one-hour run |
-| `patches/zephyr-4.5.0/` | a bench patch for the Zephyr tree (PHY latency options for the STM32 driver, a wider rate ratio window in gPTP) |
+| `docs/` | bench notes: the board's clock, PHY latency in gPTP, the talker's one-hour run, the tones entity, and the Ethernet plan |
+| `tools/tone_recorder/` | the board's tones recorded and checked on the controller host as they stream, and a one-hour run of the host's gPTP and the board's figures |
+| `patches/zephyr-4.5.0/` | patches to the Zephyr tree: the bench patch (PHY latency, a wider rate ratio window in gPTP) and five fixes for the H7 Ethernet and gPTP, listed in docs/TONES_ENTITY_NUCLEO_H753ZI.md |
 | `blinky/` | a bare-metal LED blink for the same board: a toolchain and flashing smoke test that uses no statusbar or Zephyr code |
 | `scripts/install-toolchain.sh` | installs the bare-metal ARM toolchain and flashing tools blinky uses (Fedora) |
-| `reformat.sh`, `.clang-format`, `.clang-tidy` | formatting and lint settings for the sources |
+| `reformat.sh`, `.clang-format`, `.clang-tidy` | formatting and lint settings: `.clang-format` is a copy of core's, enforced on everything under `examples/` by `reformat.sh --check`, which wants clang-format 19.1.7, as core's does, from PATH or `CLANG_FORMAT` (`blinky/` keeps its own, with formatting off); `.clang-tidy` turns every check off |
 
 ## License
 

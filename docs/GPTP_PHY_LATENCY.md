@@ -1,5 +1,23 @@
 # gPTP on the NUCLEO-H753ZI: PHY latency and the path delay
 
+## Summary
+
+- **The problem.** gPTP times each message where it meets the cable, but
+  this board's chip timestamps it a little earlier, inside the chip. The
+  Ethernet PHY chip in between adds delay. Uncorrected, a 1-metre cable
+  measures as about 1,000 ns of delay.
+- **Why it matters.** A Linux peer gives up on a link that measures over
+  900 ns, so the link kept dropping in and out of gPTP.
+- **The fix.** Subtract an estimate of the PHY's delay from every
+  timestamp. A bench patch does this for Zephyr's driver, and our own
+  Ethernet driver does it too. The link then measures a few tens to a few
+  hundred nanoseconds and stays up.
+- **What is still unknown.** The PHY's datasheet gives no delay figures, so
+  the values are estimates: 482 ns each way in this note, 392 ns in later
+  runs. If the two directions really differ, the board's time carries a
+  small fixed error, well under a microsecond. Measuring it needs a pulse
+  output on both ends. No decision is needed now.
+
 What Zephyr 4.5.0's gPTP stack measures on this board, why the measured path
 delay is wrong without a correction, and the bench patch that corrects it.
 The companion note for the Linux end is `docs/PHY_LATENCY.md` in the
