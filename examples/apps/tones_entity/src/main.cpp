@@ -6,13 +6,23 @@
 /// the Raspberry Pi 5's audio-tones-aaf kind where it applies to a board: a
 /// Milan device under the milan13-shared-acquire profile, each talker stream
 /// sent only while a listener is there, VLAN 2 at class A. Its gPTP is
-/// avb's GptpSlavePort on the MAC's stamps, a slave only. It has no codec:
-/// its inputs are connected and counted, and their audio goes nowhere.
+/// avb's GptpSlavePort on the MAC's stamps, a slave only.
+///
+/// Its AAF output carries a sine on each channel, as the model's tone
+/// controls set them, on a media clock that is gPTP time, or the rate a CRF
+/// input recovers when a controller selects it. It has no codec. What its
+/// two AAF inputs (stream inputs 0 and 1) receive is added to those tones
+/// (avb's InputMix): each input channel to the output channel of its number,
+/// 1 ms after it was presented, while the input's talker is on the same
+/// media clock, and the sum clamped to full scale. An input on another clock
+/// drifts out of lock and is muted and counted. With no input connected the
+/// tones go out as they are. `entity mix` shows the mix's counts.
 ///
 /// Zephyr has no networking here: the MAC is driven by one loop
-/// (lib/own_loop), which runs the entity's media work (media.hpp). The
-/// control plane and gPTP run on the control thread (control.hpp, this
-/// one), which trades frames with the loop through lock-free queues.
+/// (lib/own_loop), which runs the entity's media work (media.hpp): the
+/// packets out, the inputs drained and the mix, every 50 us. The control
+/// plane and gPTP run on the control thread (control.hpp, this one), which
+/// trades frames with the loop through lock-free queues.
 ///
 /// The entity is made in its own room of RAM (room.hpp), which the kit takes
 /// all of at creation, sized from the model.
