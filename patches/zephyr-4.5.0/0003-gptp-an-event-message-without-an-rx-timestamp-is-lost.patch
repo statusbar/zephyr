@@ -1,0 +1,29 @@
+Applies to zephyr, with -p1.
+
+gPTP used a received Sync, Pdelay_Req or Pdelay_Resp whatever its
+timestamp: a frame the driver could not stamp carries an invalid one
+(the STM32 driver leaves UINT64_MAX seconds), and the path delay or
+the synchronization computed from it is garbage. Such a message is
+now dropped where gPTP receives it, as a lost message, which IEEE
+802.1AS-2020 provides for (allowedLostResponses, the receipt
+timeouts).
+---
+diff --git a/subsys/net/l2/ethernet/gptp/gptp.c b/subsys/net/l2/ethernet/gptp/gptp.c
+index ef568e133..7de8f9c55 100644
+--- a/subsys/net/l2/ethernet/gptp/gptp.c
++++ b/subsys/net/l2/ethernet/gptp/gptp.c
+@@ -378,6 +378,14 @@ static enum net_verdict net_gptp_recv(struct net_if *iface, uint16_t ptype,
+ 		return NET_DROP;
+ 	}
+ 
++	/* An event message is only of use with the time it arrived: one the
++	 * driver could not timestamp is as good as lost (IEEE 802.1AS-2020
++	 * 11.2.13 counts on lost responses, not on wrong times).
++	 */
++	if (hdr->message_type < GPTP_FOLLOWUP_MESSAGE && !net_pkt_is_rx_timestamping(pkt)) {
++		return NET_DROP;
++	}
++
+ 	/* Handle critical messages. */
+ 	if (!gptp_handle_critical_msg(iface, pkt)) {
+ 		k_fifo_put(&gptp_rx_queue, pkt);

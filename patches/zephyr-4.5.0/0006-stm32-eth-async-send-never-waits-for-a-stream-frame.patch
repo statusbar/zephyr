@@ -1,0 +1,285 @@
+Applies to zephyr after 0001 and 0004, with -p1.
+
+The STM32 driver's send waited: for the frame to leave the MAC, or in
+its async mode for a free TX context. A media thread that sends must
+not wait, and on a MAC with one TX queue (the H7 has MTL queue 0
+alone, and no credit-based shaper) any frame queued ahead of a stream
+frame delays it by its whole time on the wire.
+
+With CONFIG_ETH_STM32_HAL_TX_ASYNC:
+- The TX-complete interrupt releases every frame the DMA has sent
+  (HAL_ETH_ReleaseTxPacket), so contexts free and TX timestamps are
+  handed on at once, not when a later send finds none free.
+- A context holds a reference on its packet while the DMA has it.
+- A stream data frame (802.1Q tagged AVTP of a stream subtype,
+  0x00 to 0x7F) never waits: with no context free it is dropped and
+  -ENOBUFS returned. Other frames wait for a context as before.
+- Context allocation, the TX timestamp request and HAL_ETH_Transmit_IT
+  run with interrupts locked, so sends from several threads need no
+  lock of the caller's and a timestamp request stays with its frame.
+
+CONFIG_ETH_STM32_HAL_TX_BEST_EFFORT_GATE: while stream frames are
+being sent, every other frame waits for the next stream frame and
+goes behind it, one for each stream frame; a millisecond with no
+stream frame opens the gate.
+
+CONFIG_ETH_STM32_HAL_TX_DESC_COUNT sets the H7's TX ring (4 to 8);
+0005 leaves room for 8.
+
+---
+diff --git a/drivers/ethernet/eth_stm32_hal_v2.c b/drivers/ethernet/eth_stm32_hal_v2.c
+--- a/drivers/ethernet/eth_stm32_hal_v2.c
++++ b/drivers/ethernet/eth_stm32_hal_v2.c
+@@ -133,6 +133,12 @@
+ 		}
+ 	}
+ 
++#if defined(CONFIG_ETH_STM32_HAL_TX_ASYNC)
++	if (ctx->pkt != NULL) {
++		net_pkt_unref(ctx->pkt);
++		ctx->pkt = NULL;
++	}
++#endif
+ 	ctx->used = false;
+ }
+ 
+@@ -160,7 +166,7 @@
+ 	for (uint16_t index = 0U; index < ETH_TX_DESC_CNT; index++) {
+ 		if (!dev_data->tx_context[index].used) {
+ 			dev_data->tx_context[index].used = true;
+-			dev_data->tx_context[index].pkt = pkt;
++			dev_data->tx_context[index].pkt = net_pkt_ref(pkt);
+ 			tx_index = allocate_tx_buffer(dev_data);
+ 			dev_data->tx_context[index].first_tx_buffer_index = tx_index;
+ 			return &dev_data->tx_context[index];
+@@ -168,6 +174,70 @@
+ 	}
+ 
+ 	return NULL;
++}
++
++/* A stream data frame: tagged for a VLAN, AVTP, a stream subtype (IEEE
++ * 1722-2016 4.4.3.2: 0x00 to 0x7F). It never waits in the driver, and the
++ * best-effort gate opens behind it.
++ */
++static bool eth_stm32_is_stream_frame(struct net_pkt *pkt)
++{
++	uint8_t hdr[19];
++
++	if (net_buf_linearize(hdr, sizeof(hdr), pkt->frags, 0, sizeof(hdr)) != sizeof(hdr)) {
++		return false;
++	}
++	return hdr[12] == 0x81U && hdr[13] == 0x00U && hdr[16] == 0x22U && hdr[17] == 0xF0U &&
++	       hdr[18] < 0x80U;
++}
++
++#if defined(CONFIG_ETH_STM32_HAL_TX_BEST_EFFORT_GATE)
++/* One MTL TX queue: a best-effort frame queued ahead of a stream frame
++ * delays it by its whole time on the wire. While streams run, each
++ * best-effort frame waits for the next stream frame and goes in the gap
++ * behind it, one frame for each stream frame. A stream counts as running
++ * for ETH_STM32_STREAM_IDLE_US after its last frame; with none running a
++ * best-effort frame goes at once.
++ */
++#define ETH_STM32_STREAM_IDLE_US 1000
++K_SEM_DEFINE(eth_stm32_be_gate, 0, 1);
++static atomic_t eth_stm32_last_stream_cycle;
++
++static void eth_stm32_be_gate_wait(void)
++{
++	uint32_t since = k_cycle_get_32() - (uint32_t)atomic_get(&eth_stm32_last_stream_cycle);
++
++	if (since >= k_us_to_cyc_ceil32(ETH_STM32_STREAM_IDLE_US)) {
++		return;
++	}
++	k_sem_reset(&eth_stm32_be_gate);
++	(void)k_sem_take(&eth_stm32_be_gate, K_USEC(ETH_STM32_STREAM_IDLE_US));
++}
++
++static void eth_stm32_be_gate_open(void)
++{
++	atomic_set(&eth_stm32_last_stream_cycle, (atomic_val_t)k_cycle_get_32());
++	k_sem_give(&eth_stm32_be_gate);
++}
++#else
++static void eth_stm32_be_gate_wait(void)
++{
++}
++
++static void eth_stm32_be_gate_open(void)
++{
++}
++#endif
++
++/* A free TX context, taken with the interrupt that frees them held off. */
++static struct eth_stm32_tx_context *take_tx_context(struct eth_stm32_hal_dev_data *dev_data,
++						     struct net_pkt *pkt)
++{
++	unsigned int key = irq_lock();
++	struct eth_stm32_tx_context *ctx = allocate_tx_context_async(dev_data, pkt);
++
++	irq_unlock(key);
++	return ctx;
+ }
+ 
+ int eth_stm32_tx(const struct device *dev, struct net_pkt *pkt)
+@@ -175,6 +245,8 @@
+ 	struct eth_stm32_hal_dev_data *dev_data = dev->data;
+ 	ETH_HandleTypeDef *heth = &dev_data->heth;
+ 	int res = 0;
++	unsigned int key;
++	bool stream;
+ 	size_t total_len;
+ 	size_t remaining_read;
+ 	struct eth_stm32_tx_context *ctx = NULL;
+@@ -197,25 +269,23 @@
+ 		return -EIO;
+ 	}
+ 
+-	while (ctx == NULL) {
+-		ctx = allocate_tx_context_async(dev_data, pkt);
+-		if (ctx == NULL) {
+-			k_sem_take(&dev_data->tx_int_sem, K_MSEC(ETH_DMA_TX_TIMEOUT_MS));
+-			hal_ret = HAL_ETH_ReleaseTxPacket(heth);
+-			__ASSERT_NO_MSG(hal_ret == HAL_OK);
+-		}
++	/* A stream frame never waits: with no context free it is dropped and
++	 * the caller told. A best-effort frame waits for its gap, then for a
++	 * context, which the TX-complete interrupt frees.
++	 */
++	stream = eth_stm32_is_stream_frame(pkt);
++	if (!stream) {
++		eth_stm32_be_gate_wait();
+ 	}
+-	buf_header = &dev_data->tx_buffer_header[ctx->first_tx_buffer_index];
+-
+-#if defined(CONFIG_PTP_CLOCK_STM32_HAL)
+-	if (net_pkt_is_tx_timestamping(pkt)) {
+-		/* Enable transmit timestamp */
+-		if (HAL_ETH_PTP_InsertTxTimestamp(heth) != HAL_OK) {
+-			res = -EIO;
+-			goto error;
+-		}
++	ctx = take_tx_context(dev_data, pkt);
++	while (ctx == NULL && !stream) {
++		(void)k_sem_take(&dev_data->tx_int_sem, K_MSEC(ETH_DMA_TX_TIMEOUT_MS));
++		ctx = take_tx_context(dev_data, pkt);
+ 	}
+-#endif /* CONFIG_PTP_CLOCK_STM32_HAL */
++	if (ctx == NULL) {
++		return -ENOBUFS;
++	}
++	buf_header = &dev_data->tx_buffer_header[ctx->first_tx_buffer_index];
+ 
+ 	remaining_read = total_len;
+ 	/* fill and allocate buffer until remaining data fits in one buffer */
+@@ -246,15 +316,30 @@
+ 	tx_config.TxBuffer =
+ 		&dev_data->tx_buffer_header[ctx->first_tx_buffer_index].tx_buff;
+ 
+-	if (HAL_ETH_Transmit_IT(heth, &tx_config) != HAL_OK) {
++	/* The timestamp request belongs to the frame queued next: both under
++	 * one lock, so no other sender's frame comes between them.
++	 */
++	key = irq_lock();
++#if defined(CONFIG_PTP_CLOCK_STM32_HAL)
++	if (net_pkt_is_tx_timestamping(pkt) && HAL_ETH_PTP_InsertTxTimestamp(heth) != HAL_OK) {
++		res = -EIO;
++	}
++#endif /* CONFIG_PTP_CLOCK_STM32_HAL */
++	hal_ret = res == 0 ? HAL_ETH_Transmit_IT(heth, &tx_config) : HAL_ERROR;
++	irq_unlock(key);
++	if (hal_ret != HAL_OK) {
+ 		LOG_ERR("HAL_ETH_Transmit: failed!");
+ 		res = -EIO;
++	} else if (stream) {
++		eth_stm32_be_gate_open();
+ 	}
+ 
+ error:
+ 	if (res < 0 && ctx) {
+ 		/* We need to release the tx context and its buffers */
++		key = irq_lock();
+ 		HAL_ETH_TxFreeCallback(STM32_ETH_ARGS(heth, (uint32_t *)ctx));
++		irq_unlock(key);
+ 	}
+ 
+ 	return res;
+@@ -546,6 +631,13 @@
+ 
+ 	__ASSERT_NO_MSG(dev_data != NULL);
+ 
++#if defined(CONFIG_ETH_STM32_HAL_TX_ASYNC)
++	/* Every frame the DMA has finished, its context and buffers free
++	 * and its TX timestamp handed on now, not when a later send finds
++	 * no context free.
++	 */
++	(void)HAL_ETH_ReleaseTxPacket(heth_handle);
++#endif
+ 	k_sem_give(&dev_data->tx_int_sem);
+ 
+ }
+diff --git a/drivers/ethernet/Kconfig.stm32_hal b/drivers/ethernet/Kconfig.stm32_hal
+index 8d0ff0ca8..164867832 100644
+--- a/drivers/ethernet/Kconfig.stm32_hal
++++ b/drivers/ethernet/Kconfig.stm32_hal
+@@ -102,17 +102,41 @@ config ETH_STM32_HAL_TX_ASYNC
+ 	depends on ETH_STM32_HAL_API_V2
+ 	help
+ 	  Enable TX transmission asynchronous mode to enhance throughput
+-	  performances.
++	  performances. A send returns once the frame is queued; the
++	  TX-complete interrupt frees what the DMA has sent. A stream data
++	  frame (802.1Q tagged AVTP of a stream subtype) never waits: with no
++	  TX context free it is dropped and -ENOBUFS returned. Sends from
++	  several threads need no lock of the caller's.
++
++config ETH_STM32_HAL_TX_BEST_EFFORT_GATE
++	bool "Best-effort frames go in the gaps after stream frames"
++	depends on ETH_STM32_HAL_TX_ASYNC
++	help
++	  The MAC has one TX queue, so a frame queued ahead of a stream frame
++	  delays it by its whole time on the wire. While stream frames are
++	  being sent, every other frame waits for the next stream frame and
++	  goes behind it, one for each stream frame. A millisecond with no
++	  stream frame opens the gate.
++
++config ETH_STM32_HAL_TX_DESC_COUNT
++	int "Number of TX DMA descriptors"
++	depends on ETH_STM32_HAL_API_V2 && SOC_SERIES_STM32H7X
++	default 4
++	range 4 8
++	help
++	  Number of Ethernet TX DMA descriptors, TX contexts and TX buffers of
++	  the STM32H7 HAL Ethernet driver. Overrides STM32Cube's
++	  ETH_TX_DESC_CNT for the build.
+ 
+ config ETH_STM32_HAL_RX_DESC_COUNT
+ 	int "Number of RX DMA descriptors"
+-	depends on ETH_STM32_HAL_API_V2 && SOC_SERIES_STM32H5X
++	depends on ETH_STM32_HAL_API_V2 && (SOC_SERIES_STM32H5X || SOC_SERIES_STM32H7X)
+ 	default 8 if PTP_CLOCK_STM32_HAL
+ 	default 4
+ 	range 4 64
+ 	help
+-	  Number of Ethernet RX DMA descriptors used by the STM32H5 HAL
+-	  Ethernet driver. This setting globally overrides STM32Cube's
++	  Number of Ethernet RX DMA descriptors used by the STM32H5 and STM32H7
++	  HAL Ethernet driver. This setting globally overrides STM32Cube's
+ 	  ETH_RX_DESC_CNT default for the complete build so the Zephyr driver and
+ 	  STM32Cube HAL use the same descriptor count. Hardware RX timestamping can
+ 	  use an additional context descriptor after the packet descriptor, so PTP
+diff --git a/drivers/ethernet/CMakeLists.txt b/drivers/ethernet/CMakeLists.txt
+index 8599ea5cb..4fccd2acf 100644
+--- a/drivers/ethernet/CMakeLists.txt
++++ b/drivers/ethernet/CMakeLists.txt
+@@ -16,6 +16,9 @@ if(CONFIG_ETH_STM32_HAL)
+   if(CONFIG_ETH_STM32_HAL_RX_DESC_COUNT)
+     zephyr_compile_definitions(ETH_RX_DESC_CNT=${CONFIG_ETH_STM32_HAL_RX_DESC_COUNT})
+   endif()
++  if(CONFIG_ETH_STM32_HAL_TX_DESC_COUNT)
++    zephyr_compile_definitions(ETH_TX_DESC_CNT=${CONFIG_ETH_STM32_HAL_TX_DESC_COUNT})
++  endif()
+ 
+   if(CONFIG_STM32_HAL2)
+     zephyr_library_sources_ifdef(CONFIG_ETH_STM32_HAL2_API eth_stm32_hal2.c)

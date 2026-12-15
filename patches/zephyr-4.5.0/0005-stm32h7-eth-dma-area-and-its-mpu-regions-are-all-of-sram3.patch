@@ -1,0 +1,67 @@
+Applies to zephyr, with -p1.
+
+The H7 linker gave the Ethernet descriptors 256 bytes and the area 16
+KB of SRAM3 (32 KB), and the MPU made 256 bytes device memory and 16 KB
+uncached. The DMA buffers lie receive first, then transmit: with 8 RX
+descriptors two transmit buffers already reach past 16 KB, and with
+12 all four do. A frame the CPU writes there through the cache is sent
+as whatever RAM holds: on the NUCLEO-H753ZI the Pdelay_Resp and
+Follow_Up the board sent were wrong and the Pi refused asCapable,
+with the board idle. The area is now all of SRAM3 with 512 bytes for
+21 descriptors, and the MPU regions follow it (a build assert holds
+SRAM3 to 32 KB).
+---
+diff --git a/soc/st/stm32/stm32h7x/sections.ld b/soc/st/stm32/stm32h7x/sections.ld
+index c40cebc66..0b1ae7d0b 100644
+--- a/soc/st/stm32/stm32h7x/sections.ld
++++ b/soc/st/stm32/stm32h7x/sections.ld
+@@ -12,9 +12,14 @@ SECTION_DATA_PROLOGUE(eth_stm32,(NOLOAD),)
+ {
+     . = ABSOLUTE(DT_REG_ADDR(sram_eth_node));
+     *(.eth_stm32_desc)
+-    . = ABSOLUTE(DT_REG_ADDR(sram_eth_node)) + 256;
++    /* Room for 21 descriptors: an RX ring deeper than the HAL's four
++     * (ETH_STM32_HAL_RX_DESC_COUNT), as hardware timestamps take a
++     * context descriptor for each frame. The buffers have the rest of
++     * the region.
++     */
++    . = ABSOLUTE(DT_REG_ADDR(sram_eth_node)) + 512;
+     *(.eth_stm32_buf)
+-    . = ABSOLUTE(DT_REG_ADDR(sram_eth_node)) + 16K;
++    . = ABSOLUTE(DT_REG_ADDR(sram_eth_node)) + DT_REG_SIZE(sram_eth_node);
+ } GROUP_DATA_LINK_IN(LINKER_DT_NODE_REGION_NAME_TOKEN(sram_eth_node), LINKER_DT_NODE_REGION_NAME_TOKEN(sram_eth_node))
+ #endif /* DT_NODE_HAS_STATUS_OKAY(sram_eth_node) */
+ 
+diff --git a/soc/st/stm32/stm32h7x/mpu_regions.c b/soc/st/stm32/stm32h7x/mpu_regions.c
+index 2840747ae..08f52d7a0 100644
+--- a/soc/st/stm32/stm32h7x/mpu_regions.c
++++ b/soc/st/stm32/stm32h7x/mpu_regions.c
+@@ -12,6 +12,8 @@
+ 
+ BUILD_ASSERT(!DT_SAME_NODE(sram_eth_node, DT_CHOSEN(zephyr_sram)),
+ 	     "Ethernet buffer memory-region cannot be located in Zephyr system RAM.");
++BUILD_ASSERT(DT_REG_SIZE(sram_eth_node) == 32 * 1024,
++	     "The Ethernet MPU region is sized for a 32 KB memory-region.");
+ #endif /* mac node enabled */
+ 
+ static const struct arm_mpu_region mpu_regions[] = {
+@@ -29,12 +31,17 @@ static const struct arm_mpu_region mpu_regions[] = {
+ 					MPU_RASR_XN_Msk | P_RW_U_NA_Msk) }),
+ 
+ #if defined(sram_eth_node) && DT_NODE_HAS_STATUS_OKAY(sram_eth_node)
++	/* The whole region the linker gives the Ethernet descriptors and
++	 * buffers (sections.ld): DMA buffers that reach past an uncached
++	 * window are read and written through the cache, and the DMA sees
++	 * stale frames.
++	 */
+ 	MPU_REGION_ENTRY("SRAM_ETH_BUF",
+ 					 DT_REG_ADDR(sram_eth_node),
+-					 REGION_RAM_NOCACHE_ATTR(REGION_16K)),
++					 REGION_RAM_NOCACHE_ATTR(REGION_32K)),
+ 	MPU_REGION_ENTRY("SRAM_ETH_DESC",
+ 					 DT_REG_ADDR(sram_eth_node),
+-					 REGION_PPB_ATTR(REGION_256B)),
++					 REGION_PPB_ATTR(REGION_512B)),
+ #endif
+ };
+ 

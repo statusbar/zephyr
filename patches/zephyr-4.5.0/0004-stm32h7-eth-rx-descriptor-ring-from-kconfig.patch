@@ -1,0 +1,49 @@
+Applies to zephyr (-p1) and modules/hal/stm32 (-p1 there); the two
+parts are marked by their paths.
+
+ETH_STM32_HAL_RX_DESC_COUNT, which sets the RX DMA ring for the H5
+(default 8 with PTP: a timestamped frame takes a context descriptor
+too), applies to the H7 as well. The H7's stm32h7xx_hal_conf.h defined
+ETH_RX_DESC_CNT and ETH_TX_DESC_CNT unconditionally at 4, so they are
+now defaults a build may set. On the NUCLEO-H753ZI with an 8,000
+frame/s stream in, a 12-descriptor ring peaked at 11 waiting. A ring
+past 8 needs 0005.
+---
+diff --git a/drivers/ethernet/Kconfig.stm32_hal b/drivers/ethernet/Kconfig.stm32_hal
+index 8d0ff0ca8..086a1c66e 100644
+--- a/drivers/ethernet/Kconfig.stm32_hal
++++ b/drivers/ethernet/Kconfig.stm32_hal
+@@ -106,13 +106,13 @@ config ETH_STM32_HAL_TX_ASYNC
+ 
+ config ETH_STM32_HAL_RX_DESC_COUNT
+ 	int "Number of RX DMA descriptors"
+-	depends on ETH_STM32_HAL_API_V2 && SOC_SERIES_STM32H5X
++	depends on ETH_STM32_HAL_API_V2 && (SOC_SERIES_STM32H5X || SOC_SERIES_STM32H7X)
+ 	default 8 if PTP_CLOCK_STM32_HAL
+ 	default 4
+ 	range 4 64
+ 	help
+-	  Number of Ethernet RX DMA descriptors used by the STM32H5 HAL
+-	  Ethernet driver. This setting globally overrides STM32Cube's
++	  Number of Ethernet RX DMA descriptors used by the STM32H5 and STM32H7
++	  HAL Ethernet driver. This setting globally overrides STM32Cube's
+ 	  ETH_RX_DESC_CNT default for the complete build so the Zephyr driver and
+ 	  STM32Cube HAL use the same descriptor count. Hardware RX timestamping can
+ 	  use an additional context descriptor after the packet descriptor, so PTP
+diff --git a/stm32cube/stm32h7xx/drivers/include/stm32h7xx_hal_conf.h b/stm32cube/stm32h7xx/drivers/include/stm32h7xx_hal_conf.h
+index 55b0524..ef25aa6 100644
+--- a/stm32cube/stm32h7xx/drivers/include/stm32h7xx_hal_conf.h
++++ b/stm32cube/stm32h7xx/drivers/include/stm32h7xx_hal_conf.h
+@@ -224,8 +224,12 @@
+ #define  USE_HAL_WWDG_REGISTER_CALLBACKS    0U /* WWDG register callback disabled    */
+ 
+ /* ########################### Ethernet Configuration ######################### */
++#ifndef ETH_TX_DESC_CNT
+ #define ETH_TX_DESC_CNT         4U  /* number of Ethernet Tx DMA descriptors */
++#endif
++#ifndef ETH_RX_DESC_CNT
+ #define ETH_RX_DESC_CNT         4U  /* number of Ethernet Rx DMA descriptors */
++#endif
+ 
+ #define ETH_MAC_ADDR0    (0x02UL)
+ #define ETH_MAC_ADDR1    (0x00UL)

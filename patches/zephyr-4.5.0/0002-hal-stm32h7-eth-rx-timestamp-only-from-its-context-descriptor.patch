@@ -1,0 +1,41 @@
+Applies to modules/hal/stm32 (hal_stm32 of Zephyr 4.5.0), with -p1 there.
+
+HAL_ETH_ReadData() took the descriptor after a frame whose last
+descriptor has TSA set as that frame's context descriptor whenever bit
+30 of its DESC3 was set. In a descriptor the DMA still owns (the read
+format) bit 30 is IOC, which the driver sets on every descriptor it
+gives the DMA, so a frame read before the DMA wrote its context
+descriptor got the next buffer's address as its nanoseconds and stale
+seconds as its seconds: on the NUCLEO-H753ZI a Pdelay_Resp's t4 read
+.805569904 (0x30040570, an RX buffer in SRAM3) and gPTP computed path
+delays of 70 to 350 ms. A descriptor not yet given back to the DMA
+(RxBuildDescCnt) still holds the context descriptor of a frame a lap
+of the ring before: a stale stamp that passes the CTXT test.
+
+The next descriptor is taken as the context descriptor only when the
+DMA has written it back (OWN clear, CTXT set) and it is one the DMA was
+given since it was last read. Otherwise the frame has no stamp, which
+the driver already reports (its stamp is left poisoned).
+---
+diff --git a/stm32cube/stm32h7xx/drivers/src/stm32h7xx_hal_eth.c b/stm32cube/stm32h7xx/drivers/src/stm32h7xx_hal_eth.c
+index a30136c..28d3982 100644
+--- a/stm32cube/stm32h7xx/drivers/src/stm32h7xx_hal_eth.c
++++ b/stm32cube/stm32h7xx/drivers/src/stm32h7xx_hal_eth.c
+@@ -1102,7 +1102,16 @@ HAL_StatusTypeDef HAL_ETH_ReadData(ETH_HandleTypeDef *heth, void **pAppBuff)
+ 
+           dmarxdesc_next = (ETH_DMADescTypeDef *)heth->RxDescList.RxDesc[descidx_next];
+ 
+-          if (READ_BIT(dmarxdesc_next->DESC3, ETH_DMARXNDESCWBF_CTXT) != (uint32_t)RESET)
++          /* A descriptor the DMA still owns is in the read format, where
++           * this bit is IOC: only one it has written back is the context
++           * descriptor that holds this frame's timestamp. And only one the
++           * DMA was given since it was last read: a descriptor not yet
++           * rebuilt still holds the context descriptor of a frame a lap
++           * of the ring before.
++           */
++          if (((desccnt + 1U) < desccntmax) &&
++              (READ_BIT(dmarxdesc_next->DESC3, ETH_DMARXNDESCWBF_OWN) == (uint32_t)RESET) &&
++              (READ_BIT(dmarxdesc_next->DESC3, ETH_DMARXNDESCWBF_CTXT) != (uint32_t)RESET))
+           {
+             /* Get timestamp high */
+             heth->RxDescList.TimeStamp.TimeStampHigh = dmarxdesc_next->DESC1;
