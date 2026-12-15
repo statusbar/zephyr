@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <system_error>
+#include <utility>
 
 #include <zephyr/kernel.h>
 
@@ -507,17 +508,21 @@ auto Mac::send(std::span<uint8_t const> const frame, uint32_t const tag, bool co
         uint8_t* const buffer = memory_.tx_buffers + (size_t{tx_next_} * H7_MAC_BUFFER_BYTES);
         std::ranges::copy(frame, buffer);
         give_tx(buffer, static_cast<uint32_t>(frame.size()), stamp);
-        advance_tx(tag, stamp, nullptr);
+        advance_tx(tag, stamp, {});
     }
     return ok;
 }
 
-auto Mac::send_held(std::span<uint8_t> const frame, uint32_t const tag, bool const stamp) noexcept -> Status
+auto Mac::send(statusbar::mem::PoolBlock frame, uint32_t const tag, bool const stamp) noexcept -> Status
 {
+    if (config_.send_blocks == nullptr || !frame.is_from(*config_.send_blocks)) {
+        count(counters_.tx_errors);
+        return statusbar::failure(std::errc::invalid_argument);
+    }
     Status ok = can_send(frame.size());
     if (ok) {
-        give_tx(frame.data(), static_cast<uint32_t>(frame.size()), stamp);
-        advance_tx(tag, stamp, frame.data());
+        give_tx(frame.bytes().data(), static_cast<uint32_t>(frame.size()), stamp);
+        advance_tx(tag, stamp, std::move(frame));
     }
     return ok;
 }
@@ -532,9 +537,9 @@ void Mac::give_tx(uint8_t const* const buffer, uint32_t const length, bool const
     d.word[3] = DESC_OWN | DESC_FD | DESC_LD | length;
 }
 
-void Mac::advance_tx(uint32_t const tag, bool const stamp, uint8_t* const held) noexcept
+void Mac::advance_tx(uint32_t const tag, bool const stamp, statusbar::mem::PoolBlock frame) noexcept
 {
-    tx_slots_[tx_next_] = TxSlot{.tag = tag, .stamped = stamp, .held = held};
+    tx_slots_[tx_next_] = TxSlot{.tag = tag, .stamped = stamp, .frame = std::move(frame)};
     tx_next_ = (tx_next_ + 1) % TX_SLOTS;
     raise_to(counters_.tx_ring_peak, ++tx_in_flight_);
     __DSB();
@@ -575,7 +580,7 @@ auto Mac::sent_at(uint32_t const index, uint32_t const word3) const noexcept -> 
     TxSlot const& slot = tx_slots_[index];
     bool const stamped = slot.stamped && (word3 & TDES3_TTSS) != 0;
     auto const stamp = stamped ? std::optional<int64_t>{stamp_of(d.word[1], d.word[0]) + config_.tx_latency_ns} : std::nullopt;
-    return SentFrame{.tag = slot.tag, .stamp_ns = stamp, .error = (word3 & TDES3_ES) != 0, .held = slot.held};
+    return SentFrame{.tag = slot.tag, .stamp_ns = stamp, .error = (word3 & TDES3_ES) != 0};
 }
 
 /// The oldest frame a reset lost; counted when it was lost.
@@ -589,16 +594,16 @@ auto Mac::take_lost() noexcept -> SentFrame
 }
 
 /// The frames in flight, counted as errors and kept for reclaim() before a
-/// reset forgets them: a held buffer goes back to its sender, and a stamp
-/// asked for is known not to come. reclaim() runs every wake, before
-/// service(), so the last reset's are given back before the next reset
-/// can begin.
+/// reset forgets them, so a stamp asked for is known not to come. Their
+/// blocks go back to their pools when the slots are cleared, the DMA reset
+/// by then. reclaim() runs every wake, before service(), so the last
+/// reset's are given back before the next reset can begin.
 void Mac::keep_lost() noexcept
 {
     count(counters_.tx_errors, tx_in_flight_);
     for (uint32_t i = 0; i < tx_in_flight_ && tx_lost_count_ < TX_SLOTS; ++i) {
         TxSlot const& slot = tx_slots_[(tx_oldest_ + i) % TX_SLOTS];
-        tx_lost_[tx_lost_count_++] = SentFrame{.tag = slot.tag, .stamp_ns = std::nullopt, .error = true, .held = slot.held};
+        tx_lost_[tx_lost_count_++] = SentFrame{.tag = slot.tag, .stamp_ns = std::nullopt, .error = true};
     }
 }
 

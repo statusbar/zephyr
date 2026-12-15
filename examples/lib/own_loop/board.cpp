@@ -5,6 +5,7 @@
 
 #include "board.hpp"
 
+#include "loop.hpp"
 #include "lse.hpp"
 
 #include <zephyr/sys/printk.h>
@@ -46,7 +47,8 @@ auto start_board_mac(h7::Mac& mac, int64_t const phy_latency_ns, uint32_t const 
             .rx_latency_ns = phy_latency_ns,
             .tx_latency_ns = phy_latency_ns,
             .phy_address = 0,
-            .ptp_hz = ptp_hz},
+            .ptp_hz = ptp_hz,
+            .send_blocks = &control_pools()},
         memory,
         ahb_hz);
     printk("mac: %s, AHB %u Hz\n", started ? "started" : "did not start", ahb_hz);

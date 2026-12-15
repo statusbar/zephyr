@@ -223,9 +223,7 @@ void GptpControl::start(sm::TimePoint const now)
 void GptpControl::take(GptpFrame const& frame, sm::TimePoint const now)
 {
     count(shared.frames);
-    // Read where the loop put it; the block goes back when this returns.
-    auto const block = statusbar::mem::PoolBlock::adopt(control_pools(), frame.block);
-    auto const payload = std::span<uint8_t const>{block.bytes()}.first(std::min<size_t>(frame.length, block.bytes().size()));
+    auto const payload = frame.payload.bytes();
     note_sync_lse(frame, payload);
     if (port_) {
         port_->receive_frame(payload, frame.stamped ? frame.stamp_ns : 0, now);
@@ -348,10 +346,9 @@ auto GptpControl::frame_of(std::span<uint8_t const> const payload) const -> stat
 auto GptpControl::send(std::span<uint8_t const> const payload) -> gptp::TxResult
 {
     bool const event = !payload.empty() && (payload[0] & 0x0FU) < gptp::MESSAGE_TYPE_FOLLOW_UP;
-    auto const length = static_cast<uint16_t>(sizeof(GptpEthernetHeader) + payload.size());
     tag_ = (tag_ + 1) & TAG_BITS;
     uint32_t const tag = tag_;
-    if (!queue_control_out(frame_of(payload), length, event, tag)) {
+    if (!queue_control_out(frame_of(payload), event, tag)) {
         count(shared.sends_refused);
         return gptp::TxResult{};
     }

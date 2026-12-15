@@ -29,6 +29,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/fdtable.h>
@@ -152,9 +153,9 @@ ControlInUse control_in;
 
 /// A frame the kit built in a block of the control pools, handed to the
 /// loop as it is; refused when the queue is full.
-[[nodiscard]] auto send_control(mem::PoolBlock&& block, size_t const length) -> Status
+[[nodiscard]] auto send_control(mem::PoolBlock frame) -> Status
 {
-    if (length > own::FRAME_OCTETS || !own::queue_control_out(std::move(block), static_cast<uint16_t>(length), false, 0)) {
+    if (!own::queue_control_out(std::move(frame), false, 0)) {
         return failure(net::NetError::buffer_full);
     }
     return success();
@@ -166,7 +167,7 @@ void configure_owned_interface(ieee::Eui48 const& address)
         .address = address,
         .interface_index = 1,
         .frames = &own::control_pools(),
-        .send = [](mem::PoolBlock&& block, size_t const length) { return send_control(std::move(block), length); },
+        .send = [](mem::PoolBlock frame) { return send_control(std::move(frame)); },
         .open_signal = [] { return open_signal(); },
         .raise = [](int const fd) { (void)zvfs_eventfd_write(fd, 1); },  // a counter at its limit is raised already
         .lower = [](int const fd) { lower_signal(fd); },
@@ -600,12 +601,10 @@ class ControlLoop
     {
         own::ProbeScope const scope{take_probe};
         auto& queues = own::loop_queues();
-        while (auto const frame = queues.control_in.try_consume()) {
+        while (auto in = queues.control_in.try_consume()) {
             note_control_in_taken(queues);
-            auto block = mem::PoolBlock::adopt(own::control_pools(), frame->block);
-            size_t const length = std::min<size_t>(frame->length, block.bytes().size());
-            kinds_ |= kind_of(std::span<uint8_t const>{block.bytes()}.first(length));
-            (void)net::owned_interface().deliver(std::move(block), length);  // held where it is; what no context took is counted
+            kinds_ |= kind_of(in->frame.bytes());
+            (void)net::owned_interface().deliver(std::move(in->frame));  // held where it is; what no context took is counted
         }
         while (auto const frame = queues.gptp_in.try_consume()) {
             gptp_.take(*frame, point_now());

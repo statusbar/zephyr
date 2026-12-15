@@ -23,6 +23,7 @@
 
 #include "h7_mac_board.h"
 #include "statusbar/ieee/ieee_ethernet.hpp"
+#include "statusbar/mem/mem_pools.hpp"
 #include "statusbar/status/status.hpp"
 
 #include <array>
@@ -60,6 +61,10 @@ struct MacConfig
     uint8_t phy_address{0};
     /// The PTP clock's nominal rate: each of its steps is 1e9 / ptp_hz ns.
     uint32_t ptp_hz{100'000'000};
+    /// The pools whose blocks send() hands to the DMA where they are: in
+    /// memory the DMA reads and the CPU does not cache (H7_MAC_DMA_MEMORY),
+    /// and outliving the MAC. None: only copied frames are sent.
+    statusbar::mem::Pools const* send_blocks{nullptr};
 };
 
 /// A frame the MAC received. The octets are the DMA's buffer: they are
@@ -81,8 +86,6 @@ struct SentFrame
     std::optional<int64_t> stamp_ns;
     /// Not sent: the MAC gave an error, or a reset after a bus error lost it.
     bool error{false};
-    /// The buffer given to send_held(), the sender's again; none for send().
-    uint8_t* held{nullptr};
 };
 
 struct LinkState
@@ -159,12 +162,12 @@ class Mac
     /// Refused, and counted, when the ring is full. @p stamp asks for a
     /// send stamp, which reclaim() gives with @p tag.
     [[nodiscard]] auto send(std::span<uint8_t const> frame, uint32_t tag, bool stamp) noexcept -> Status;
-    /// Hands @p frame to the DMA where it is, not copied. It must be in
-    /// memory the DMA reads and the CPU does not cache (H7_MAC_DMA_MEMORY),
-    /// and is the driver's until reclaim() gives it back in SentFrame::held,
-    /// sent or lost. Refused, and counted, as send() is; then it stays the
-    /// sender's.
-    [[nodiscard]] auto send_held(std::span<uint8_t> frame, uint32_t tag, bool stamp) noexcept -> Status;
+    /// The same for a frame in a block of MacConfig::send_blocks, which the
+    /// DMA reads where it is, not copied. The block is the driver's from the
+    /// call on: it goes back to its pools once the DMA has finished with it,
+    /// or here when the frame is refused. A block of other pools is refused
+    /// and counted an error: the DMA might not reach it.
+    [[nodiscard]] auto send(statusbar::mem::PoolBlock frame, uint32_t tag, bool stamp) noexcept -> Status;
 
     /// Gives each frame the MAC has finished with to @p on_sent(SentFrame
     /// const&), oldest first; returns how many. Those a reset lost come
@@ -278,7 +281,7 @@ class Mac
 
     [[nodiscard]] auto can_send(size_t length) noexcept -> Status;
     void give_tx(uint8_t const* buffer, uint32_t length, bool stamp) noexcept;
-    void advance_tx(uint32_t tag, bool stamp, uint8_t* held) noexcept;
+    void advance_tx(uint32_t tag, bool stamp, statusbar::mem::PoolBlock frame) noexcept;
     [[nodiscard]] auto take_sent() noexcept -> std::optional<SentFrame>;
     [[nodiscard]] auto take_finished() noexcept -> std::optional<SentFrame>;
     void retire_oldest() noexcept;
@@ -328,12 +331,15 @@ class Mac
     uint32_t tx_next_{0};
     uint32_t tx_oldest_{0};
     uint32_t tx_in_flight_{0};
-    /// What each send gave, by its slot: the held buffer is none for send().
+    /// What each send gave, by its slot. The frame is the block the DMA
+    /// reads, empty for one copied into the slot's own buffer; it goes back
+    /// to its pools when the slot is retired, or cleared after a reset, and
+    /// the DMA is done with it by then.
     struct TxSlot
     {
         uint32_t tag{0};
         bool stamped{false};
-        uint8_t* held{nullptr};
+        statusbar::mem::PoolBlock frame;
     };
     std::array<TxSlot, H7_MAC_TX_DESCRIPTORS> tx_slots_{};
     /// The frames in flight when a reset after a bus error lost them, for

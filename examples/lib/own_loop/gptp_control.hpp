@@ -82,8 +82,7 @@ class GptpControl
     explicit GptpControl(GptpSettings const& settings);
 
     void start(statusbar::sm::TimePoint now);
-    /// @p frame to the port; its block is adopted and given back here, so
-    /// every frame taken from gptp_in comes here.
+    /// @p frame, taken from gptp_in, to the port, which reads it where it is.
     void take(GptpFrame const& frame, statusbar::sm::TimePoint now);
     void tick(statusbar::sm::TimePoint now);
     [[nodiscard]] auto next_deadline() const noexcept -> statusbar::sm::TimePoint;

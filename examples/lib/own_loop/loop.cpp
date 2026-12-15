@@ -126,7 +126,7 @@ LoopQueues queues;
 /// class has 6 because a flood of AECP commands filled all of 4.
 ///
 /// The blocks are in H7_MAC_DMA_MEMORY, so a frame to send goes to the
-/// DMA from its block (h7::Mac::send_held()); their bitmaps are in .bss.
+/// DMA from its block (h7::Mac::send()); their bitmaps are in .bss.
 /// Each block starts on a 32-octet line.
 using statusbar::mem::PoolClass;
 constexpr size_t BLOCK_ALIGN = 32;
@@ -223,18 +223,12 @@ void to_gptp(h7::ReceivedFrame const& frame)
 {
     bool published = false;
     if (queues.gptp_in.can_publish()) {  // this thread is its only producer
-        auto const payload = frame.octets.subspan(ETHERNET_HEADER);
-        auto block = block_of(payload);
         GptpFrame g{
-            .block = block.bytes().data(),
-            .length = static_cast<uint16_t>(std::min(payload.size(), FRAME_OCTETS)),
+            .payload = block_of(frame.octets.subspan(ETHERNET_HEADER)),
             .stamped = frame.stamp_ns.has_value(),
             .stamp_ns = frame.stamp_ns.value_or(0)};
         lse_totals(g.lse_ticks, g.lse_cycles);
-        published = block && queues.gptp_in.try_publish(g);
-        if (published) {
-            (void)block.let_go();  // the control thread adopts it
-        }
+        published = g.payload && queues.gptp_in.try_publish(std::move(g));
     }
     publish_or_count(published);
 }
@@ -290,12 +284,7 @@ void publish(h7::ReceivedFrame const& frame, Kind const kind)
     bool published = false;
     if (queues.control_in.can_publish()) {  // this thread is its only producer
         auto block = block_of(frame.octets);
-        auto const length = static_cast<uint16_t>(std::min(frame.octets.size(), FRAME_OCTETS));
-        published = block &&
-            queues.control_in.try_publish(ControlFrame{.block = block.bytes().data(), .length = length, .stamp = false, .tag = 0});
-        if (published) {
-            (void)block.let_go();  // the control thread adopts it
-        }
+        published = block && queues.control_in.try_publish(ControlFrame{.frame = std::move(block), .stamp = false, .tag = 0});
     }
     if (published) {
         queues.control_in_put.fetch_add(1, std::memory_order_release);
@@ -339,11 +328,6 @@ void on_frame(h7::ReceivedFrame const& frame)
 
 void on_sent(h7::SentFrame const& sent)
 {
-    if (sent.held != nullptr) {
-        // A control frame's block, sent or lost: adopted, and given back
-        // to the pools as the handle goes.
-        (void)statusbar::mem::PoolBlock::adopt(frame_pools, sent.held);
-    }
     if (sent.tag == PDELAY_RESP_TAG || sent.tag == PDELAY_FOLLOW_UP_TAG) {
         pdelay_sent(sent);
         return;
@@ -367,17 +351,12 @@ void on_sent(h7::SentFrame const& sent)
     }
 }
 
-/// @p frame sent from its block, not copied: the driver holds the block
-/// until reclaim gives it back to on_sent(). A refusal is counted by the
-/// driver, and the block goes back here.
-void send_held(ControlFrame const& frame)
+/// @p out sent from its block, not copied: the driver owns the block until
+/// the DMA has finished with it.
+void send_control(ControlFrame out)
 {
-    auto block = statusbar::mem::PoolBlock::adopt(frame_pools, frame.block);
-    auto const octets = block.bytes().first(std::min<size_t>(frame.length, block.bytes().size()));
-    uint32_t const tag = (frame.tag & TAG_BITS) | CONTROL_TAG | (frame.stamp ? STAMP_TAG : 0U);
-    if (state.mac->send_held(octets, tag, frame.stamp)) {
-        (void)block.let_go();  // on_sent() adopts it
-    }
+    uint32_t const tag = (out.tag & TAG_BITS) | CONTROL_TAG | (out.stamp ? STAMP_TAG : 0U);
+    (void)state.mac->send(std::move(out.frame), tag, out.stamp);  // the driver counts a refusal
 }
 
 [[nodiscard]] auto control_allowed() -> uint32_t
@@ -391,12 +370,12 @@ void control_step()
 {
     uint32_t const allowed = control_allowed();
     for (uint32_t i = 0; i < allowed; ++i) {
-        auto const frame = queues.control_out.try_consume();
+        auto frame = queues.control_out.try_consume();
         if (!frame) {
             return;
         }
         queues.control_out_taken.fetch_add(1, std::memory_order_release);
-        send_held(*frame);
+        send_control(std::move(*frame));
     }
 }
 
@@ -597,13 +576,11 @@ auto control_pools() -> statusbar::mem::Pools&
     return frame_pools;
 }
 
-auto queue_control_out(statusbar::mem::PoolBlock&& block, uint16_t const length, bool const stamp, uint32_t const tag) -> bool
+auto queue_control_out(statusbar::mem::PoolBlock frame, bool const stamp, uint32_t const tag) -> bool
 {
-    statusbar::mem::PoolBlock frame = std::move(block);  // given back here when it is not queued
-    bool const queued = frame && length <= frame.bytes().size() &&
-        queues.control_out.try_publish(ControlFrame{.block = frame.bytes().data(), .length = length, .stamp = stamp, .tag = tag});
+    bool const queued =
+        frame && queues.control_out.try_publish(ControlFrame{.frame = std::move(frame), .stamp = stamp, .tag = tag});
     if (queued) {
-        (void)frame.let_go();  // the loop adopts it
         note_control_out_put();
     }
     return queued;

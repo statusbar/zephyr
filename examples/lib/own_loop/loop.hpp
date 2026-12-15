@@ -41,13 +41,10 @@ namespace own {
 constexpr size_t FRAME_OCTETS = 1522;
 
 /// A gPTP frame the loop received, with its receive stamp: its payload
-/// (the frame after its Ethernet header) in a block of control_pools(),
-/// which the loop lets go and the reader adopts, as for a ControlFrame.
-/// GptpControl::take() adopts it.
+/// (the frame after its Ethernet header) in a block of control_pools().
 struct GptpFrame
 {
-    uint8_t* block{nullptr};
-    uint16_t length{0};
+    statusbar::mem::PoolBlock payload;
     bool stamped{false};
     int64_t stamp_ns{0};
     /// The LSE's totals when the loop took the frame (lse.hpp), for the
@@ -57,14 +54,13 @@ struct GptpFrame
 };
 
 /// A whole frame, either way between the loop and the control thread, in
-/// a block of control_pools(): the sender lets the block go
-/// (PoolBlock::let_go()) and the receiver adopts it (PoolBlock::adopt()),
-/// so the frame is not copied on the way. A frame to send may ask for its
-/// send stamp, which comes back in a SentStamp with its tag.
+/// a block of control_pools(). The block has one owner all the way: the
+/// sender, the queue, then whoever takes it from the queue, and the frame
+/// is not copied. A frame to send may ask for its send stamp, which comes
+/// back in a SentStamp with its tag.
 struct ControlFrame
 {
-    uint8_t* block{nullptr};
-    uint16_t length{0};
+    statusbar::mem::PoolBlock frame;
     bool stamp{false};
     uint32_t tag{0};
 };
@@ -150,10 +146,10 @@ void loop_start(h7::Mac& mac, LoopHooks hooks);
 /// the control thread the other way round (statusbar/mem/mem_pools.hpp).
 [[nodiscard]] auto control_pools() -> statusbar::mem::Pools&;
 
-/// The frame in the first @p length octets of @p block queued for the loop
-/// to send, on the control thread: false, and the block given back, when
-/// control_out is full. @p stamp asks for the send stamp, under @p tag.
-[[nodiscard]] auto queue_control_out(statusbar::mem::PoolBlock&& block, uint16_t length, bool stamp, uint32_t tag) -> bool;
+/// @p frame queued for the loop to send, on the control thread: false, and
+/// its block given back, when it is empty or control_out is full. @p stamp
+/// asks for the send stamp, under @p tag.
+[[nodiscard]] auto queue_control_out(statusbar::mem::PoolBlock frame, bool stamp, uint32_t tag) -> bool;
 /// The MAC, for its counters, its link and its clock's time registers.
 [[nodiscard]] auto loop_mac() -> h7::Mac&;
 /// The wakes the loop has run.
