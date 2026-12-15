@@ -103,11 +103,12 @@ static int cmd_media(const struct shell* sh, size_t argc, char** argv)
     app_media_take(&s);
     shell_print(
         sh,
-        "packets %u, 100 us or more late %u, media clock restarts %u, input frames drained %u",
+        "packets %u, dropped 500 us late %u, media clock restarts %u, input frames drained %u, drains skipped %u",
         s.ticks,
         s.late_ticks,
         s.restarts,
-        s.drained);
+        s.drained,
+        s.drains_skipped);
     shell_print(
         sh,
         "start gate: anchors %u, wakes held %u, input frames let go %u, frames sent while held %u",

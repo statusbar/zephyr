@@ -18,8 +18,9 @@ extern "C" {
 #endif
 
 /* The media step's counters since they were last taken: packets run,
- * those run 100 us or more late, media clock restarts (the first packet,
- * or the clock stepped), input frames drained; the stream frames the loop
+ * those run 500 us or more late and dropped, media clock restarts (the
+ * first packet, or the clock stepped), input frames drained, and the wakes
+ * the inputs waited for the output to catch up; the stream frames the loop
  * put in the ring, dropped for want of room, and the most it held; stream
  * frames sent, refused by the MAC, and sent from a thread not the loop's
  * (refused); and how late each packet ran, in ns of gPTP time.
@@ -34,6 +35,7 @@ struct app_media_stats
     uint32_t held_frames;
     uint32_t sends_held;
     uint32_t drained;
+    uint32_t drains_skipped;
     uint32_t ring_frames;
     uint32_t ring_drops;
     uint32_t ring_peak;
@@ -113,7 +115,7 @@ struct app_tx_stats
 uint32_t app_tx_take(struct app_tx_stats* out, uint32_t room);
 
 /* For the bench: the first 12 s after the first received stream frame, in
- * 100 ms buckets: packets run, those 100 us or more late, the least and
+ * 100 ms buckets: packets run, those 500 us or more late, the least and
  * most lateness in us, and the received stream frames drained.
  */
 #define APP_TIMELINE_BUCKETS 120

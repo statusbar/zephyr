@@ -31,16 +31,20 @@ namespace {
 using namespace statusbar;
 using avb_entity::AvbEntityTones;
 
-/// A packet run this late is made and dropped, not sent: two wake periods.
-constexpr int64_t LATE_LIMIT_NS = 100'000;
+/// A packet run this late is made and dropped, not sent. A listener plays it 2 ms after it was due,
+/// so one sent up to this late still arrives well before that, where a dropped one is a hole.
+constexpr int64_t LATE_LIMIT_NS = 500'000;
 /// How long the clock must have gone unchanged, after gPTP went live, before
 /// the media runs: a listener may clock itself from our stream, so nothing
 /// goes out while the clock settles (avb_entity_start_gate.hpp).
 constexpr int64_t SETTLE_NS = 2'000'000'000;
 
-/// Stream frames the ring holds: about 1.9 ms of an 8,000 and a 500 frame/s
+/// Stream frames the ring holds: about 1.9 ms of two 8,000 and a 500 frame/s
 /// stream, where the media step drains it every 50 us.
-constexpr size_t RING_FRAMES = 16;
+constexpr size_t RING_FRAMES = 32;
+/// Stream frames a wake drains at most. The inputs bring about one a wake; a burst is worked off over
+/// several wakes, so it does not hold up the packet due after it.
+constexpr uint32_t DRAIN_PER_WAKE = 4;
 /// The longest stream frame the ring holds: an 8-channel AAF frame is 426
 /// octets with its tag.
 constexpr size_t RING_FRAME_OCTETS = 512;
@@ -66,6 +70,7 @@ struct Counters
     std::atomic<uint32_t> held_frames{0};
     std::atomic<uint32_t> sends_held{0};
     std::atomic<uint32_t> drained{0};
+    std::atomic<uint32_t> drains_skipped{0};
     std::atomic<uint32_t> ring_frames{0};
     std::atomic<uint32_t> ring_drops{0};
     std::atomic<uint32_t> ring_peak{0};
@@ -90,6 +95,8 @@ struct State
     std::array<RingFrame, RING_FRAMES> ring{};
     uint32_t head{0};
     uint32_t held{0};
+    /// Frames this wake may still take from the ring.
+    uint32_t drain_left{0};
     avb_entity::StartGate gate{avb_entity::StartGate::Config{.settle_ns = SETTLE_NS, .late_limit_ns = LATE_LIMIT_NS}};
     uint32_t clock_steps_seen{0};
     /// The gate holds the media: a frame sent now is counted (it should be none).
@@ -219,10 +226,11 @@ void watch_received(h7::ReceivedFrame const& frame)
 
 [[nodiscard]] auto take(std::span<uint8_t> const into) -> std::optional<net::DriverFrame>
 {
-    if (!own::on_loop_thread() || state.held == 0) {
+    if (!own::on_loop_thread() || state.held == 0 || state.drain_left == 0) {
         mark_take(false);
         return std::nullopt;
     }
+    --state.drain_left;
     mark_take(true);
     own::ProbeScope const scope{pop_probe};
     return pop_into(into);
@@ -373,6 +381,26 @@ void run_due(sm::TimePoint const due, int64_t const late_ns, realtime::Monotonic
     return drained;
 }
 
+/// Whether the packet after the one just run is due already: the media is behind its clock.
+[[nodiscard]] auto behind(int64_t const now_ns) -> bool
+{
+    auto const due = state.entity->next_packet_due();
+    return due && now_ns - due->time_since_epoch().count() >= 0;
+}
+
+/// The inputs' turn, once the output has had its own. While the media is behind its clock the inputs
+/// wait, and the ring drops what it has no room for: an overload costs input frames, which the mix
+/// mutes, and not the output's packets, which a listener may take its clock from.
+[[nodiscard]] auto drain_unless_behind(int64_t const now_ns, realtime::MonotonicRawClock::time_point const raw_now) -> size_t
+{
+    if (behind(now_ns)) {
+        count(counters.drains_skipped);
+        return 0;
+    }
+    state.drain_left = DRAIN_PER_WAKE;
+    return drain(now_ns, raw_now);
+}
+
 /// The gate told what changed: gPTP live or not, and any step of the clock since the last wake.
 void tell_gate()
 {
@@ -406,7 +434,7 @@ void let_go_held_frames()
     }
     auto const raw_now = realtime::read_monotonic_raw();
     bool const ticked = tick(now_ns, raw_now);
-    size_t const drained = drain(now_ns, raw_now);
+    size_t const drained = drain_unless_behind(now_ns, raw_now);
     return ticked || drained > 0;
 }
 
@@ -461,6 +489,7 @@ void take_ticks(app_media_stats& out)
     out.restarts = take_count(counters.restarts);
     out.anchors = take_count(counters.anchors);
     out.drained = take_count(counters.drained);
+    out.drains_skipped = take_count(counters.drains_skipped);
 }
 
 void take_holds(app_media_stats& out)
