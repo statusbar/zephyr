@@ -354,6 +354,45 @@ void input_line(std::string& out, avb_entity::ListenerStreams const& listener, u
         static_cast<unsigned long>(v[10]));
 }
 
+void mix_input_lines(std::string& out, avb_entity::InputMix const& mix, size_t const input)
+{
+    auto const c = mix.counts(input);
+    line(
+        out,
+        "input %u (stream %u): %s; blocks %llu, dropped %llu; frames written %llu, late %llu, too early %llu, raced %llu",
+        static_cast<unsigned>(input),
+        static_cast<unsigned>(mix.stream_index(input)),
+        c.locked ? "locked" : "not locked",
+        static_cast<unsigned long long>(c.blocks),
+        static_cast<unsigned long long>(c.blocks_dropped),
+        static_cast<unsigned long long>(c.frames_written),
+        static_cast<unsigned long long>(c.frames_late),
+        static_cast<unsigned long long>(c.frames_too_early),
+        static_cast<unsigned long long>(c.frames_raced));
+    line(
+        out,
+        "  lock losses %llu, blocks muted %llu, fill %lld to %lld frames ahead",
+        static_cast<unsigned long long>(c.lock_losses),
+        static_cast<unsigned long long>(c.blocks_muted),
+        static_cast<long long>(c.fill_min),
+        static_cast<long long>(c.fill_max));
+}
+
+void mix_report(std::string& out, AvbEntityTones const& entity)
+{
+    auto const& mix = entity.input_mix();
+    line(
+        out,
+        "mix: %u inputs, delay %lld frames, lock bound %lld ns, clips %llu",
+        static_cast<unsigned>(mix.inputs()),
+        static_cast<long long>(mix.delay_frames()),
+        static_cast<long long>(mix.lock_bound_ns()),
+        static_cast<unsigned long long>(mix.clips()));
+    for (size_t input = 0; input < mix.inputs(); ++input) {
+        mix_input_lines(out, mix, input);
+    }
+}
+
 void port_lines(std::string& out, AvbEntityTones& entity)
 {
     auto const* const port = entity.kit().stream_port(0).port().as<net::EthernetDriverPort>();
@@ -632,6 +671,9 @@ class ControlLoop
                 break;
             case APP_REPORT_STREAMS:
                 streams_report(out, entity_);
+                break;
+            case APP_REPORT_MIX:
+                mix_report(out, entity_);
                 break;
             default:
                 memory_report(out, entity_, room_);

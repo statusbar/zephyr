@@ -160,6 +160,7 @@ enum app_report
     APP_REPORT_STATE,
     APP_REPORT_STREAMS,
     APP_REPORT_MEMORY,
+    APP_REPORT_MIX,
 };
 
 /* A report made on the entity's control thread, which owns the entity: its

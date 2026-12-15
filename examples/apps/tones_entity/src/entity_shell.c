@@ -7,6 +7,7 @@
  *   entity media    the media thread's counters since the last time, cleared
  *   entity cpu      the share of the time since the last time not idle
  *   entity memory   the entity's memory map, its room, and the heap
+ *   entity mix      the input mix: each AAF input's counts, and the clips
  * Thread stacks: Zephyr's own `kernel thread stacks`.
  */
 
@@ -72,6 +73,13 @@ static void print_heap(const struct shell* sh)
     }
     shell_print(
         sh, "heap: %zu bytes allocated, %zu free, %zu at most", stats.allocated_bytes, stats.free_bytes, stats.max_allocated_bytes);
+}
+
+static int cmd_mix(const struct shell* sh, size_t argc, char** argv)
+{
+    ARG_UNUSED(argc);
+    ARG_UNUSED(argv);
+    return print_report(sh, APP_REPORT_MIX);
 }
 
 static int cmd_memory(const struct shell* sh, size_t argc, char** argv)
@@ -151,3 +159,4 @@ SHELL_SUBCMD_ADD((entity), streams, NULL, "stream counters", cmd_streams, 1, 0);
 SHELL_SUBCMD_ADD((entity), media, NULL, "media thread counters, cleared", cmd_media, 1, 0);
 SHELL_SUBCMD_ADD((entity), cpu, NULL, "busy share since the last time", cmd_cpu, 1, 0);
 SHELL_SUBCMD_ADD((entity), memory, NULL, "memory map, room and heap", cmd_memory, 1, 0);
+SHELL_SUBCMD_ADD((entity), mix, NULL, "the input mix's counters", cmd_mix, 1, 0);
