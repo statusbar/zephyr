@@ -469,9 +469,9 @@ void control_path_report(std::string& out)
         out,
         "control queues: in %u at most of %zu, out %u at most of %zu",
         control_in.most,
-        own::CONTROL_QUEUE,
+        own::CONTROL_IN_QUEUE,
         own::loop_queues().control_out_most,
-        own::CONTROL_QUEUE);
+        own::CONTROL_OUT_QUEUE);
     auto const& owned = net::owned_interface();
     auto const& c = owned.counters();
     line(

@@ -131,9 +131,9 @@ expect small differences.
 | `l2_sniffer` | 88,712 B | 29,392 B |
 | `l2_ts_sniffer` | 92,588 B | 31,664 B |
 | `eth_port_demo` | 133,768 B | 38,300 B |
-| `eth_loop` | 144,704 B | 143,872 B, plus 51,968 B of SRAM1 and 116,992 B of DTCM (the bench's PC sampler) |
+| `eth_loop` | 145,448 B | 144,640 B, plus 56,064 B of SRAM1 and 116,992 B of DTCM (the bench's PC sampler) |
 | `nanoavb_entity` | 309,400 B | 181,476 B, 64 KB of it the malloc arena |
-| `tones_entity` | 524,572 B | 293,316 B, 192 KB of it the entity's room and 32 KB the malloc arena; plus 51,968 B of SRAM1 and 7,488 B of DTCM |
+| `tones_entity` | 524,644 B | 293,828 B, 192 KB of it the entity's room and 32 KB the malloc arena; plus 56,064 B of SRAM1 and 7,488 B of DTCM |
 
 RAM here is the main 512 KB bank. The MAC driver's receive buffers and
 control frame pools are in SRAM1, its send buffers in SRAM3, and the

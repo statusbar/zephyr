@@ -86,15 +86,19 @@ struct ClockCommand
 };
 
 constexpr size_t GPTP_QUEUE = 16;
-constexpr size_t CONTROL_QUEUE = 8;
+constexpr size_t CONTROL_IN_QUEUE = 8;
+/// A talker of both bound streams that leaves has the entity send each
+/// registered controller 8 notifications at once, and while streaming the
+/// loop sends one frame after each packet: room for four controllers.
+constexpr size_t CONTROL_OUT_QUEUE = 32;
 constexpr size_t STAMP_QUEUE = 8;
 constexpr size_t CLOCK_QUEUE = 4;
 
 struct LoopQueues
 {
     statusbar::itc::MessagePipe<GptpFrame, GPTP_QUEUE, statusbar::itc::Policy::Fifo> gptp_in;
-    statusbar::itc::MessagePipe<ControlFrame, CONTROL_QUEUE, statusbar::itc::Policy::Fifo> control_in;
-    statusbar::itc::MessagePipe<ControlFrame, CONTROL_QUEUE, statusbar::itc::Policy::Fifo> control_out;
+    statusbar::itc::MessagePipe<ControlFrame, CONTROL_IN_QUEUE, statusbar::itc::Policy::Fifo> control_in;
+    statusbar::itc::MessagePipe<ControlFrame, CONTROL_OUT_QUEUE, statusbar::itc::Policy::Fifo> control_out;
     statusbar::itc::MessagePipe<SentStamp, STAMP_QUEUE, statusbar::itc::Policy::Fifo> stamps;
     statusbar::itc::MessagePipe<ClockCommand, CLOCK_QUEUE, statusbar::itc::Policy::Fifo> clock;
     /// Given by the loop when it queued a send stamp.

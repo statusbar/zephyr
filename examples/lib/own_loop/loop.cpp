@@ -122,8 +122,11 @@ LoopQueues queues;
 /// descriptors (354, 494) and any AECP frame (at most 550) fit 640; and a
 /// bridge's MSRP may pack a whole frame. A class that is full spills into
 /// the next one up. Together they hold at once what the two control
-/// queues and the owned interface's contexts can (8 + 8 + 16). The 640
-/// class has 6 because a flood of AECP commands filled all of 4.
+/// queues and the owned interface's contexts can (8 + 32 + 16). The 640
+/// class has 6 because a flood of AECP commands filled all of 4. The 128
+/// class holds the 8 notifications each of four controllers gets when a
+/// talker leaves, and 8 more; the 256 class the 4 counters notifications
+/// each of the four gets in a second.
 ///
 /// The blocks are in H7_MAC_DMA_MEMORY, so a frame to send goes to the
 /// DMA from its block (h7::Mac::send()); their bitmaps are in .bss.
@@ -132,13 +135,13 @@ using statusbar::mem::PoolClass;
 constexpr size_t BLOCK_ALIGN = 32;
 template <size_t Count>
 using Bitmap = std::array<std::atomic<uint32_t>, PoolClass::words_for(Count)>;
-alignas(BLOCK_ALIGN) std::array<uint8_t, size_t{128} * 24> small_blocks H7_MAC_DMA_MEMORY;
-alignas(BLOCK_ALIGN) std::array<uint8_t, size_t{256} * 8> medium_blocks H7_MAC_DMA_MEMORY;
+alignas(BLOCK_ALIGN) std::array<uint8_t, size_t{128} * 40> small_blocks H7_MAC_DMA_MEMORY;
+alignas(BLOCK_ALIGN) std::array<uint8_t, size_t{256} * 16> medium_blocks H7_MAC_DMA_MEMORY;
 alignas(BLOCK_ALIGN) std::array<uint8_t, size_t{640} * 6> large_blocks H7_MAC_DMA_MEMORY;
 constexpr size_t FULL_STRIDE = (FRAME_OCTETS + BLOCK_ALIGN - 1) / BLOCK_ALIGN * BLOCK_ALIGN;
 alignas(BLOCK_ALIGN) std::array<uint8_t, FULL_STRIDE * 4> full_blocks H7_MAC_DMA_MEMORY;
-Bitmap<24> small_used{};
-Bitmap<8> medium_used{};
+Bitmap<40> small_used{};
+Bitmap<16> medium_used{};
 Bitmap<6> large_used{};
 Bitmap<4> full_used{};
 PoolClass small_class{small_blocks, 128, BLOCK_ALIGN, small_used};
@@ -274,7 +277,7 @@ void to_gptp(h7::ReceivedFrame const& frame)
     if (kind == Kind::kept) {
         return false;
     }
-    return state.rx_behind || control_in_held() >= CONTROL_QUEUE - CONTROL_IN_KEPT;
+    return state.rx_behind || control_in_held() >= CONTROL_IN_QUEUE - CONTROL_IN_KEPT;
 }
 
 /// @p frame, of @p kind, copied into a block and the block handed to
