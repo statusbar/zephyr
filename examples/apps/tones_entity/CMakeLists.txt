@@ -33,7 +33,7 @@ set(STATUSBAR_AUDIO
     CACHE PATH "statusbar audio checkout")
 
 # The board's sizes: one AVB interface, and the streams of a model: the default
-# one has four, avb's audio-tones-aaf-48k (APP_MODEL_BIN) five.
+# one has four, avb's audio-tones-aaf-48k (APP_MODEL_JSON) five.
 set(STATUSBAR_MAX_AVB_INTERFACES
     1
     CACHE STRING "AVB interfaces")
@@ -112,15 +112,54 @@ target_compile_definitions(
   app PRIVATE STATUSBAR_MAX_ENTITY_STREAMS=${STATUSBAR_MAX_ENTITY_STREAMS}
               STATUSBAR_MAX_AVB_INTERFACES=${STATUSBAR_MAX_AVB_INTERFACES})
 
-# The model, linked into flash: avb's 48 kHz tones model with one AAF input, as
-# its tests hold it, or another compiled model named on the command line. With
-# two AAF inputs (entity_audio_tones_aaf_48k.bin) the board has 4 % of its CPU
-# left; at 96 kHz (entity_audio_tones_aaf.bin) each packet holds twice the
-# samples.
+# The firmware version the entity's model carries: avb's own, as its
+# CMakeLists.txt has it, unless the command line names another.
+file(STRINGS ${STATUSBAR_AVB}/CMakeLists.txt avb_version_line
+     REGEX "set\\(STATUSBAR_AVB_VERSION [0-9]+\\.[0-9]+\\.[0-9]+\\)")
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" avb_version "${avb_version_line}")
+set(APP_FIRMWARE_VERSION
+    ""
+    CACHE STRING "the model's firmware version; empty for avb's version")
+set(firmware_version ${APP_FIRMWARE_VERSION})
+if(NOT firmware_version)
+  set(firmware_version ${avb_version})
+endif()
+if(NOT firmware_version)
+  message(FATAL_ERROR "no version in ${STATUSBAR_AVB}/CMakeLists.txt: "
+                      "name one with -DAPP_FIRMWARE_VERSION=x.y.z")
+endif()
+
+# The model, linked into flash: one of avb's examples/*.json, compiled here, or
+# a compiled model named by APP_MODEL_BIN, which is taken as it is, its version
+# with it. The default is avb's 48 kHz tones model with one AAF input. With two
+# AAF inputs (audio-tones-aaf-48k) the board has 4 % of its CPU left; at 96 kHz
+# (audio-tones-aaf) each packet holds twice the samples.
+set(APP_MODEL_JSON
+    ${STATUSBAR_AVB}/examples/audio-tones-aaf-48k-mac.json
+    CACHE FILEPATH "the entity model the board serves, as JSON")
 set(APP_MODEL_BIN
-    ${STATUSBAR_AVB}/statusbar/avb_entity/testdata/entity_audio_tones_aaf_48k_mac.bin
-    CACHE FILEPATH "the compiled entity model the board serves")
-set(model_bin ${APP_MODEL_BIN})
+    ""
+    CACHE FILEPATH "a compiled entity model to serve in place of the JSON one")
+if(APP_MODEL_BIN)
+  set(model_bin ${APP_MODEL_BIN})
+  set_property(
+    DIRECTORY
+    APPEND
+    PROPERTY CMAKE_CONFIGURE_DEPENDS ${model_bin})
+else()
+  set(model_bin ${CMAKE_CURRENT_BINARY_DIR}/entity_model.bin)
+  execute_process(
+    COMMAND
+      ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1 ${PYTHON_EXECUTABLE}
+      ${STATUSBAR_AVB}/python/aemxml/aemxml_tool.py json2bin ${APP_MODEL_JSON}
+      ${model_bin} --set version=${firmware_version} COMMAND_ERROR_IS_FATAL ANY)
+  file(GLOB model_tool CONFIGURE_DEPENDS ${STATUSBAR_AVB}/python/aemxml/*.py)
+  set_property(
+    DIRECTORY
+    APPEND
+    PROPERTY CMAKE_CONFIGURE_DEPENDS ${APP_MODEL_JSON} ${model_tool}
+             ${STATUSBAR_AVB}/CMakeLists.txt)
+endif()
 
 # The entity's room in RAM (src/room.hpp): what its memory map shows it holding
 # on this board, and a margin. The default model takes 183,472 bytes; avb's
@@ -137,10 +176,6 @@ file(
   WRITE ${model_cpp}
   "// Generated from ${model_bin}\n#include <cstdint>\n#include <span>\nnamespace app {\nextern std::uint8_t const model_blob_bytes[];\nextern std::size_t const model_blob_size;\nalignas(8) std::uint8_t const model_blob_bytes[] = {${model_bytes}};\nstd::size_t const model_blob_size = sizeof(model_blob_bytes);\n}\n"
 )
-set_property(
-  DIRECTORY
-  APPEND
-  PROPERTY CMAKE_CONFIGURE_DEPENDS ${model_bin})
 
 set(core ${STATUSBAR_CORE}/statusbar)
 set(avb ${STATUSBAR_AVB}/statusbar)

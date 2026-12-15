@@ -161,14 +161,20 @@ west flash -r openocd -d build-tones
 
 `-- -DEXTRA_CONF_FILE=bench.conf` adds the shell on the console
 (`entity ...`, `eth ...`), and `-DAPP_BENCH=ON` the bench's instruments.
-`-DAPP_MODEL_BIN=<model.bin>` serves another compiled model:
 
-- avb's `entity_audio_tones_aaf_48k.bin` has two AAF inputs, one of them a
-  Milan input with mappings a controller can change. It needs
+The build compiles the model, and gives it avb's version as the firmware
+version a controller reads; `-DAPP_FIRMWARE_VERSION=x.y.z` names another.
+`-DAPP_MODEL_JSON=<model.json>` serves another model:
+
+- avb's `examples/audio-tones-aaf-48k.json` has two AAF inputs, one of them
+  a Milan input with mappings a controller can change. It needs
   `-DAPP_ENTITY_ROOM_BYTES=229376`, and mixing both inputs keeps the
   processor about 96 % busy, so it serves as a stress test.
-- avb's `entity_audio_tones_aaf.bin` is the 96 kHz model, with twice the
+- avb's `examples/audio-tones-aaf.json` is the 96 kHz model, with twice the
   samples in each packet.
+
+`-DAPP_MODEL_BIN=<model.bin>` serves a compiled model as it is, with the
+version it was compiled with.
 
 ### nanoavb_entity
 

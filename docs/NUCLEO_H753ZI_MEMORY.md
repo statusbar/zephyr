@@ -49,7 +49,7 @@ What is in main RAM, bench build:
 | 8,320 | the loop's stack | 1,384 used |
 | 29,172 | everything else, the shell's 4 KB stack included | |
 
-The model with two AAF inputs (`APP_MODEL_BIN`) takes 212,528 B of the
+The model with two AAF inputs (`APP_MODEL_JSON`) takes 212,528 B of the
 room and needs `-DAPP_ENTITY_ROOM_BYTES=229376`. Its main RAM is then
 333,124 B with `bench.conf`.
 
