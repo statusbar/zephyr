@@ -3,25 +3,32 @@
 The own Ethernet loop on the NUCLEO-H753ZI: steps 1 and 2 of the plan to
 take the MAC away from Zephyr's network stack. Zephyr boots the board and
 runs the threads, the 50 us timer and the shell, with no networking. The
-MAC is driven by `../../lib/h7_mac` from one loop, and gPTP is avb's
-`GptpSlavePort` on the MAC's own stamps. Why, and what was measured:
+MAC is driven by `../../lib/h7_mac` from one loop (`../../lib/own_loop`,
+which `tones_entity` runs on too), and gPTP is avb's `GptpSlavePort` on
+the MAC's own stamps. Why, and what was measured:
 [../../../docs/OWN_ETHERNET_DRIVER.md](../../../docs/OWN_ETHERNET_DRIVER.md).
 
 ## What runs
 
-- **The loop** (`src/loop.cpp`), cooperative at the top priority, wakes
-  every 50 us. In order: it reads the PTP clock, collects sent frames,
-  takes received frames (at most 8), sends the test stream's frame when
-  one is due, sends what the control thread queued (one frame after a
-  stream frame while a stream runs, up to 4 a wake otherwise), applies a
-  clock change the control thread asked for, and lets the driver look after
-  its link and faults. It is the only code that writes to the MAC.
-- **The control thread** (`src/gptp.cpp`), preemptive, runs the gPTP slave
+- **The loop** (`../../lib/own_loop/loop.cpp`), cooperative at the top
+  priority, wakes every 50 us. In order: it reads the PTP clock, collects
+  sent frames, takes received frames (at most 8, or 24 when the receive
+  ring is behind), sends the test stream's frame when one is due, sends
+  what the control thread queued (one frame after a stream frame while a
+  stream runs, up to 4 a wake otherwise), applies a clock change the
+  control thread asked for, and lets the driver look after its link and
+  faults. It is the only code that writes to the MAC.
+- **The control thread** (`src/gptp_thread.cpp`, with
+  `../../lib/own_loop/gptp_control.cpp`), preemptive, runs the gPTP slave
   port. It trades frames, send stamps and clock changes with the loop
-  through four single-writer queues (`src/loop.hpp`). It reads the PTP
-  clock's time registers itself, which has no side effects.
-- **The shell**, `eth ...` (`src/eth_shell.c`): `mac`, `wake`, `stream`,
-  `talker [n]`, `time`, `phy on|off`, `cpu`, `gptp`, `offsets`, `anchors`.
+  through single-writer queues (`../../lib/own_loop/loop.hpp`). It reads
+  the PTP clock's time registers itself, which has no side effects.
+- **The shell**, `eth ...`: the loop's commands
+  (`../../lib/own_loop/own_loop_shell.c`), among them `mac`, `wake`,
+  `time`, `phy on|off`, `cpu`, `gptp`, `offsets`, `anchors`, `lse`,
+  `pdelay` and `probes`, the PC sampler's `pcs`
+  (`../../lib/own_loop/own_loop_pcs_shell.c`), and the test streams'
+  `stream` and `talker [n]` (`src/eth_test_shell.c`).
 
 ## The bench's test stream
 
@@ -36,8 +43,13 @@ Its `rx` mode needs the Pi's receive filter to stamp every frame
 
 ## Building
 
-    zbuild.sh nucleo_h753zi <build> <zephyr>/examples/apps/eth_loop -- \
-        -DSTATUSBAR_CORE=<core> -DSTATUSBAR_AVB=<avb>
+    west build -b nucleo_h753zi -d build-eth_loop \
+          <umbrella>/zephyr/examples/apps/eth_loop
+    west flash -r openocd -d build-eth_loop
+
+It needs Zephyr 4.5.0 with patch 0005 of `patches/zephyr-4.5.0`, and
+finds core and avb at `../../../../core` and `../../../../avb`; other
+checkouts with `-- -DSTATUSBAR_CORE=<core> -DSTATUSBAR_AVB=<avb>`.
 
 Options: `APP_PHY_LATENCY_NS` (392), `APP_PTP_HZ` (100 MHz),
 `APP_GPTP_STEER` (1; 0 leaves the clock free after its rate is set, the

@@ -1,11 +1,13 @@
 # Zephyr on the NUCLEO-H753ZI
 
-Nine Zephyr applications that run statusbar code on the NUCLEO-H753ZI, and
-the script that sets up the Zephyr workspace to build them. Flashing uses
+Eleven Zephyr applications that run statusbar code on the NUCLEO-H753ZI,
+and the script that sets up the Zephyr workspace to build them. Flashing uses
 the same open-source tooling as the bare-metal `../blinky` (OpenOCD over the
 on-board ST-LINK).
 
-Tracked here: `setup.sh`, the apps under `apps/`, and
+Tracked here: `setup.sh`, the apps under `apps/`, the libraries under
+`lib/` that `tones_entity` and `eth_loop` share (our own MAC driver, the
+loop that runs it, and the watch crystal's capture), and
 `statusbar-zephyr-platform.cmake`. The Zephyr **workspace itself is large
 (~1–2 GB) and lives outside this repo**, in `~/zephyrproject` (or
 `$ZEPHYR_WS`).
@@ -30,6 +32,26 @@ installs Zephyr's Python requirements, and installs the **Zephyr SDK ARM
 toolchain only** (`west sdk install -t arm-zephyr-eabi`, ~0.5 GB). It pins
 no Zephyr or SDK version: `west init` takes Zephyr's current main branch,
 and `west sdk install` the SDK that tree asks for. It is safe to re-run.
+
+### Zephyr 4.5.0 and the patches
+
+The apps were last built with Zephyr 4.5.0 and Zephyr SDK 1.0.1.
+`tones_entity` and `eth_loop` need patch 0005 of `../patches/zephyr-4.5.0`:
+our MAC driver keeps its descriptors in the first 512 bytes of SRAM3 and
+its send buffers in the rest, which the patch lays out and makes uncached.
+The others fix Zephyr's own STM32 Ethernet driver and gPTP, which
+`nanoavb_entity` and the `l2_*` apps use. To take 4.5.0 and apply them
+all, in this order (0006 carries the Zephyr half of 0004):
+
+```
+cd ~/zephyrproject
+git -C zephyr checkout v4.5.0
+west update
+P=<umbrella>/zephyr/patches/zephyr-4.5.0
+for n in 0001 0003 0005 0006; do git -C zephyr apply $P/$n-*.patch; done
+git -C modules/hal/stm32 apply $P/0002-*.patch
+git -C modules/hal/stm32 apply --include='stm32cube/*' $P/0004-*.patch
+```
 
 ## Build + flash
 
@@ -69,8 +91,10 @@ tio /dev/ttyACM0     # tap RESET — prints a serialize/deserialize round-trip
 
 Each app finds statusbar core at `../../../../core` from its own directory,
 which is where core sits in a statusbar umbrella checkout. `nanoavb_entity`
-also needs avb at `../../../../avb`, and is the only app that takes other
-paths: `west build ... -- -DSTATUSBAR_CORE=<core> -DSTATUSBAR_AVB=<avb>`.
+and `eth_loop` also need avb at `../../../../avb`, and `tones_entity` avb
+and audio (`../../../../audio`). Those three take other paths:
+`west build ... -- -DSTATUSBAR_CORE=<core> -DSTATUSBAR_AVB=<avb>`, and
+`-DSTATUSBAR_AUDIO=<audio>` for `tones_entity`.
 
 | App | What it does |
 |---|---|
@@ -82,26 +106,59 @@ paths: `west build ... -- -DSTATUSBAR_CORE=<core> -DSTATUSBAR_AVB=<avb>`.
 | `apps/l2_ts_sniffer/` | Captures frames through Zephyr's promiscuous `net_pkt` API and prints each one's hardware RX timestamp from the STM32H7 MAC's IEEE 1588 clock, with the frame parsed by `ieee`. |
 | `apps/l2_tx_gptp/` | Sends a hand-built 802.1AS two-step Sync once a second and prints the MAC's hardware TX timestamp. It uses Zephyr only, no statusbar code. |
 | `apps/eth_port_demo/` | Drives core's `net::ZephyrEthPort` through the generic `EthernetPort` helpers: sends a VLAN-tagged AVTP test frame once a second with `send_frame()` and prints each received frame and its timestamp from `rx_guard()`. |
-| `apps/nanoavb_entity/` | A minimal AVB entity (below). |
+| `apps/nanoavb_entity/` | A minimal AVB entity on Zephyr's network stack (below). |
+| `apps/tones_entity/` | avb's tones entity, a Milan AVB device on our own MAC driver and loop (below). |
+| `apps/eth_loop/` | The bench app of our own MAC driver and loop: test streams to and from a Raspberry Pi 5, and gPTP ([its README](apps/eth_loop/README.md)). |
 
 ### Footprint
 
-What `west build` reports for nucleo_h753zi, built on 2026-12-05 from the
-mains of core, avb and this repository with Zephyr 4.5.0 and Zephyr SDK
-1.0.1. `setup.sh` takes whatever Zephyr and SDK are current, so expect
-small differences.
+What `west build` reports for nucleo_h753zi, built on 2026-12-14 with
+Zephyr 4.5.0, its patches and Zephyr SDK 1.0.1, from core 2307bcc,
+audio bafd2b6 and avb 2c69b5bb (`tones_entity` needs avb changes that are
+not in avb's main branch yet). `eth_port_demo` does not build against
+that core, whose `net/net_posix_util.hpp` includes `net/if.h`, which
+Zephyr does not have; its line is from 2026-12-05. `setup.sh` takes whatever Zephyr and SDK are current, so
+expect small differences.
 
 | App | Flash | RAM |
 |---|---:|---:|
-| `sm_demo` | 28,952 B | 11,648 B |
+| `sm_demo` | 27,860 B | 11,648 B |
 | `ieee_slim` | 45,440 B | 11,968 B |
 | `ieee_demo` | 46,544 B | 11,968 B |
 | `status_buffer` | 46,920 B | 11,968 B |
-| `l2_tx_gptp` | 61,476 B | 22,720 B |
-| `l2_sniffer` | 88,704 B | 29,392 B |
-| `l2_ts_sniffer` | 92,380 B | 31,600 B |
+| `l2_tx_gptp` | 61,652 B | 22,784 B |
+| `l2_sniffer` | 88,712 B | 29,392 B |
+| `l2_ts_sniffer` | 92,588 B | 31,664 B |
 | `eth_port_demo` | 133,768 B | 38,300 B |
-| `nanoavb_entity` | 295,752 B | 175,908 B, 64 KB of it the malloc arena |
+| `eth_loop` | 144,704 B | 143,872 B, plus 51,968 B of SRAM1 and 116,992 B of DTCM (the bench's PC sampler) |
+| `nanoavb_entity` | 309,400 B | 181,476 B, 64 KB of it the malloc arena |
+| `tones_entity` | 524,740 B | 317,380 B, 224 KB of it the entity's room and 32 KB the malloc arena; plus 51,968 B of SRAM1 and 7,488 B of DTCM |
+
+RAM here is the main 512 KB bank. The MAC driver's receive buffers and
+control frame pools are in SRAM1, its send buffers in SRAM3, and the
+loop's probes in DTCM, banks of their own.
+
+### tones_entity
+
+avb's tones entity (`AvbEntityTones`) made from the `audio-tones-aaf`
+model, linked into flash: a Milan AVB device whose AAF output carries
+eight tones, with its two AAF inputs mixed into them, and a CRF input and
+output. ACMP starts and stops its streams and MSRP declares them. It runs
+on our own MAC driver and loop (`lib/`), with no Zephyr networking, and
+avb's gPTP port on the MAC's stamps; the board's RC clock is corrected by
+its 32.768 kHz watch crystal. `src/main.cpp` says how it is put together,
+and the notes in `../docs` what was measured.
+
+```
+west build -b nucleo_h753zi -d build-tones \
+      <umbrella>/zephyr/examples/apps/tones_entity
+west flash -r openocd -d build-tones
+```
+
+`-- -DEXTRA_CONF_FILE=bench.conf` adds the shell on the console
+(`entity ...`, `eth ...`), and `-DAPP_BENCH=ON` the bench's instruments.
+`-DAPP_MODEL_BIN=<model.bin>` serves another compiled model, such as
+avb's 48 kHz one.
 
 ### nanoavb_entity
 
