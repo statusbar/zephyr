@@ -7,6 +7,8 @@
 // 0x88f7 and the gPTP multicast dst), marked for TX timestamping; the MAC's
 // timestamp comes back asynchronously via a net_if timestamp callback.
 
+#include <cstdint>
+
 #include <zephyr/kernel.h>
 #include <zephyr/net/ethernet.h>
 #include <zephyr/net/net_core.h>
@@ -15,38 +17,35 @@
 #include <zephyr/net/net_pkt.h>
 #include <zephyr/net/ptp_time.h>
 
-#include <cstdint>
-
 // 802.1AS gPTP multicast destination.
-static const uint8_t gptp_mac[6] = {0x01, 0x80, 0xc2, 0x00, 0x00, 0x0e};
+static uint8_t const gptp_mac[6] = {0x01, 0x80, 0xc2, 0x00, 0x00, 0x0e};
 
 // PTP v2 two-step Sync: 34-byte common header + 10-byte Sync body = 44 bytes.
 static uint8_t sync_msg[44] = {
-    0x10,                    // majorSdoId=1 (gPTP) | messageType=0 (Sync)
-    0x02,                    // versionPTP = 2
-    0x00, 0x2C,              // messageLength = 44
-    0x00,                    // domainNumber
-    0x00,                    // minorSdoId
-    0x02, 0x00,              // flagField: twoStepFlag
-    0, 0, 0, 0, 0, 0, 0, 0,  // correctionField
-    0, 0, 0, 0,              // reserved
-    0, 0, 0, 0, 0, 0, 0, 0,  // sourcePortIdentity.clockIdentity (filled from MAC)
-    0x00, 0x01,              // sourcePortIdentity.portNumber = 1
-    0x00, 0x00,              // sequenceId (filled per send)
-    0x00,                    // controlField = Sync
-    0x00,                    // logMessageInterval (0 = 1 s)
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // originTimestamp = 0 (two-step)
+    0x10,                                // majorSdoId=1 (gPTP) | messageType=0 (Sync)
+    0x02,                                // versionPTP = 2
+    0x00, 0x2C,                          // messageLength = 44
+    0x00,                                // domainNumber
+    0x00,                                // minorSdoId
+    0x02, 0x00,                          // flagField: twoStepFlag
+    0,    0,    0, 0, 0, 0, 0, 0,        // correctionField
+    0,    0,    0, 0,                    // reserved
+    0,    0,    0, 0, 0, 0, 0, 0,        // sourcePortIdentity.clockIdentity (filled from MAC)
+    0x00, 0x01,                          // sourcePortIdentity.portNumber = 1
+    0x00, 0x00,                          // sequenceId (filled per send)
+    0x00,                                // controlField = Sync
+    0x00,                                // logMessageInterval (0 = 1 s)
+    0,    0,    0, 0, 0, 0, 0, 0, 0, 0,  // originTimestamp = 0 (two-step)
 };
 
-static volatile uint16_t g_seq = 0;
+static uint16_t volatile g_seq = 0;
 static struct net_if_timestamp_cb g_ts_cb;
 
 // Fires from the TX-timestamp thread once the MAC has stamped a sent frame.
 static void tx_timestamp_cb(struct net_pkt* pkt)
 {
     net_time_t const ts = net_pkt_timestamp_ns(pkt);
-    printk("  -> TX hw timestamp: seq=%u  t=%lld ns\n", static_cast<unsigned>(g_seq),
-           static_cast<long long>(ts));
+    printk("  -> TX hw timestamp: seq=%u  t=%lld ns\n", static_cast<unsigned>(g_seq), static_cast<long long>(ts));
     net_pkt_unref(pkt);  // balances the ref taken before net_if_queue_tx()
 }
 
@@ -72,8 +71,14 @@ int main(void)
         sync_msg[25] = la->addr[3];
         sync_msg[26] = la->addr[4];
         sync_msg[27] = la->addr[5];
-        printk("src MAC %02x:%02x:%02x:%02x:%02x:%02x\n", la->addr[0], la->addr[1],
-               la->addr[2], la->addr[3], la->addr[4], la->addr[5]);
+        printk(
+            "src MAC %02x:%02x:%02x:%02x:%02x:%02x\n",
+            la->addr[0],
+            la->addr[1],
+            la->addr[2],
+            la->addr[3],
+            la->addr[4],
+            la->addr[5]);
     }
 
     // Deliver TX timestamps for our frames on this interface to tx_timestamp_cb.
@@ -87,8 +92,7 @@ int main(void)
 
     for (;;) {
         struct net_pkt* pkt =
-            net_pkt_alloc_with_buffer(iface, sizeof(sync_msg), AF_UNSPEC,
-                                      static_cast<net_ip_protocol>(0), K_MSEC(200));
+            net_pkt_alloc_with_buffer(iface, sizeof(sync_msg), AF_UNSPEC, static_cast<net_ip_protocol>(0), K_MSEC(200));
         if (pkt == nullptr) {
             printk("net_pkt alloc failed\n");
             k_msleep(1000);

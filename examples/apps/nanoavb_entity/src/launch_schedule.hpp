@@ -46,8 +46,7 @@ class LaunchSchedule
     constexpr LaunchSchedule(int64_t const interval_ns, int64_t const late_limit_ns) noexcept
         : interval_ns_{interval_ns}
         , late_limit_ns_{late_limit_ns}
-    {
-    }
+    {}
 
     /// The first launch time is the second grid point after @p now_ns: the
     /// grid is the multiples of the interval, and no start is a late one.

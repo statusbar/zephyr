@@ -7,6 +7,7 @@
 
 namespace app {
 
-void talker_configure(statusbar::ieee::Eui48 const& /*destination*/, statusbar::ieee::Eui48 const& /*source*/) {}
+void talker_configure(statusbar::ieee::Eui48 const& /*destination*/, statusbar::ieee::Eui48 const& /*source*/)
+{}
 
 }  // namespace app

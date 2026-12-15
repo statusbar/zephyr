@@ -6,19 +6,19 @@
 // IP/UDP/TCP stack, no gPTP), and parses each with statusbar's ieee module,
 // printing src/dst/ethertype/VLAN over the console.
 
+#include "statusbar/ieee/ieee.hpp"
+
+#include <errno.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
 #include <zephyr/kernel.h>
 #include <zephyr/net/ethernet.h>
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/promiscuous.h>
 #include <zephyr/net/socket.h>
-
-#include <errno.h>
-
-#include "statusbar/ieee/ieee.hpp"
-
-#include <cstddef>
-#include <cstdint>
-#include <span>
 
 using namespace statusbar;
 
@@ -80,13 +80,14 @@ int main(void)
         ieee::load_unchecked(std::span<uint8_t const>(buf, static_cast<size_t>(n)), &frame);
         bool const tagged = frame.vlan_tag.tpid.get() != 0;
 
-        printk("[%u] %s -> %s  type 0x%04x%s  %d bytes\n",
-               ++count,
-               ieee::to_string(frame.src_mac).c_str(),
-               ieee::to_string(frame.dest_mac).c_str(),
-               static_cast<unsigned>(static_cast<uint16_t>(frame.ethertype)),
-               tagged ? " [vlan]" : "",
-               n);
+        printk(
+            "[%u] %s -> %s  type 0x%04x%s  %d bytes\n",
+            ++count,
+            ieee::to_string(frame.src_mac).c_str(),
+            ieee::to_string(frame.dest_mac).c_str(),
+            static_cast<unsigned>(static_cast<uint16_t>(frame.ethertype)),
+            tagged ? " [vlan]" : "",
+            n);
     }
     return 0;
 }

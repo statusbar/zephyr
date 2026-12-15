@@ -6,15 +6,14 @@
 // once per second. Verifies the raw AF_PACKET net_pkt path puts the full frame
 // (incl. 802.1Q tag) on the wire verbatim. RX is added in a later stage.
 
-#include <zephyr/kernel.h>
-
 #include "statusbar/net/net_zephyr_eth.hpp"
-
-#include <zephyr/net/net_if.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <span>
+
+#include <zephyr/kernel.h>
+#include <zephyr/net/net_if.h>
 
 using namespace statusbar;
 
@@ -28,8 +27,7 @@ int main(void)
         return 0;
     }
     auto& port = *opened;
-    printk("opened: if_index=%u mac=%s\n", port.interface_index(),
-           ieee::to_string(port.hardware_address()).c_str());
+    printk("opened: if_index=%u mac=%s\n", port.interface_index(), ieee::to_string(port.hardware_address()).c_str());
 
     // net_if_tx drops frames while the PHY carrier (NET_IF_LOWER_UP) is clear,
     // so wait for link before sending (as the other board apps do).
@@ -37,8 +35,7 @@ int main(void)
     for (int w = 0; iface != nullptr && !net_if_is_carrier_ok(iface) && w < 8000; w += 250) {
         k_msleep(250);
     }
-    printk("carrier: %s\n",
-           (iface != nullptr && net_if_is_carrier_ok(iface)) ? "up" : "down (sending anyway)");
+    printk("carrier: %s\n", (iface != nullptr && net_if_is_carrier_ok(iface)) ? "up" : "down (sending anyway)");
 
     uint16_t seq = 0;
     for (;;) {
@@ -79,11 +76,12 @@ int main(void)
             ieee::EthernetFrame frame{};
             (void)ieee::load_unchecked(guard.buffer(), &frame);
             bool const tagged = frame.vlan_tag.tpid.get() != 0;
-            printk("  rx %u B  t=%lld ns  type=0x%04x%s\n",
-                   static_cast<unsigned>(guard.buffer().size()),
-                   static_cast<long long>(guard.timestamp_ns()),
-                   static_cast<unsigned>(static_cast<uint16_t>(frame.ethertype)),
-                   tagged ? " [vlan]" : "");
+            printk(
+                "  rx %u B  t=%lld ns  type=0x%04x%s\n",
+                static_cast<unsigned>(guard.buffer().size()),
+                static_cast<long long>(guard.timestamp_ns()),
+                static_cast<unsigned>(static_cast<uint16_t>(frame.ethertype)),
+                tagged ? " [vlan]" : "");
         }
 
         k_msleep(1000);

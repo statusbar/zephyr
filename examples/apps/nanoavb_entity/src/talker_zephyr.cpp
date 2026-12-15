@@ -34,10 +34,9 @@
 #include "aaf_tone_frame.hpp"
 #include "app_talker.hpp"
 #include "launch_schedule.hpp"
-#include "talker_control.h"
-
 #include "statusbar/ieee/ieee.hpp"
 #include "statusbar/tsn/tsn_stream_id.hpp"
+#include "talker_control.h"
 
 #include <algorithm>
 #include <atomic>
@@ -71,8 +70,9 @@ constexpr int64_t PRESENTATION_OFFSET_NS = 2'000'000;
 
 // K_USEC() rounds up to whole ticks of the kernel: a tick the period is no
 // multiple of would stretch it without a word.
-static_assert(int64_t{CONFIG_SYS_CLOCK_TICKS_PER_SEC} * OPPORTUNITY_US % 1'000'000 == 0,
-              "the timer's period must be whole ticks: see CONFIG_SYS_CLOCK_TICKS_PER_SEC in gptp-zephyr.conf");
+static_assert(
+    int64_t{CONFIG_SYS_CLOCK_TICKS_PER_SEC} * OPPORTUNITY_US % 1'000'000 == 0,
+    "the timer's period must be whole ticks: see CONFIG_SYS_CLOCK_TICKS_PER_SEC in gptp-zephyr.conf");
 
 constexpr uint32_t COMMAND_START = 1U << 0;
 constexpr uint32_t COMMAND_STOP = 1U << 1;
@@ -301,7 +301,8 @@ void run(void* const /*p1*/, void* const /*p2*/, void* const /*p3*/)
 /// buffers have their lengths; every later write goes over that data.
 [[nodiscard]] auto make_packet(net_if* const iface, std::span<std::byte const> const bytes) -> net_pkt*
 {
-    net_pkt* const packet = net_pkt_alloc_with_buffer(iface, bytes.size(), NET_AF_UNSPEC, static_cast<net_ip_protocol>(0), K_MSEC(100));
+    net_pkt* const packet =
+        net_pkt_alloc_with_buffer(iface, bytes.size(), NET_AF_UNSPEC, static_cast<net_ip_protocol>(0), K_MSEC(100));
     if (packet == nullptr) {
         return nullptr;
     }
@@ -318,7 +319,16 @@ void run(void* const /*p1*/, void* const /*p2*/, void* const /*p3*/)
 void start_thread()
 {
     k_tid_t const thread = k_thread_create(
-        &talker_thread, talker_stack, K_THREAD_STACK_SIZEOF(talker_stack), run, nullptr, nullptr, nullptr, K_PRIO_COOP(0), 0, K_NO_WAIT);
+        &talker_thread,
+        talker_stack,
+        K_THREAD_STACK_SIZEOF(talker_stack),
+        run,
+        nullptr,
+        nullptr,
+        nullptr,
+        K_PRIO_COOP(0),
+        0,
+        K_NO_WAIT);
     (void)k_thread_name_set(thread, "talker");  // a name for the shell's thread list only
 }
 

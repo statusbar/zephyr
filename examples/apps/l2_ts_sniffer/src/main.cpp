@@ -7,6 +7,12 @@
 // timestamp), read it with net_pkt_timestamp_ns(), and parse the frame with
 // statusbar's ieee module. No IP/UDP/TCP, no gPTP stack.
 
+#include "statusbar/ieee/ieee.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
 #include <zephyr/drivers/ptp_clock.h>
 #include <zephyr/kernel.h>
 #include <zephyr/net/ethernet.h>
@@ -14,12 +20,6 @@
 #include <zephyr/net/net_pkt.h>
 #include <zephyr/net/promiscuous.h>
 #include <zephyr/net/ptp_time.h>
-
-#include "statusbar/ieee/ieee.hpp"
-
-#include <cstddef>
-#include <cstdint>
-#include <span>
 
 using namespace statusbar;
 
@@ -39,8 +39,7 @@ int main(void)
     if (ptp != nullptr) {
         struct net_ptp_time t{};
         if (ptp_clock_get(ptp, &t) == 0) {
-            printk("PTP clock '%s': now = %lld ns\n", ptp->name,
-                   static_cast<long long>(net_ptp_time_to_ns(&t)));
+            printk("PTP clock '%s': now = %lld ns\n", ptp->name, static_cast<long long>(net_ptp_time_to_ns(&t)));
         } else {
             printk("PTP clock '%s' present (read failed)\n", ptp->name);
         }
@@ -81,14 +80,15 @@ int main(void)
         ieee::load_unchecked(std::span<uint8_t const>(buf, len), &frame);
         bool const tagged = frame.vlan_tag.tpid.get() != 0;
 
-        printk("[%u] t=%lld ns  %s -> %s  type 0x%04x%s  %u B\n",
-               ++count,
-               static_cast<long long>(ts_ns),
-               ieee::to_string(frame.src_mac).c_str(),
-               ieee::to_string(frame.dest_mac).c_str(),
-               static_cast<unsigned>(static_cast<uint16_t>(frame.ethertype)),
-               tagged ? " [vlan]" : "",
-               static_cast<unsigned>(len));
+        printk(
+            "[%u] t=%lld ns  %s -> %s  type 0x%04x%s  %u B\n",
+            ++count,
+            static_cast<long long>(ts_ns),
+            ieee::to_string(frame.src_mac).c_str(),
+            ieee::to_string(frame.dest_mac).c_str(),
+            static_cast<unsigned>(static_cast<uint16_t>(frame.ethertype)),
+            tagged ? " [vlan]" : "",
+            static_cast<unsigned>(len));
     }
     return 0;
 }

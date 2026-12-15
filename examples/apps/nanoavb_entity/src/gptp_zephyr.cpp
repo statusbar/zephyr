@@ -17,9 +17,7 @@
 /// negative one is reported as zero, since GET_AVB_INFO's field is unsigned.
 
 #include "app_gptp.hpp"
-
 #include "gptp_zephyr_state.h"
-
 #include "statusbar/atdecc/atdecc.hpp"
 
 #include <cstdint>

@@ -7,14 +7,14 @@
 // 330 KB of float tables and locale code into ieee_demo; it now formats with
 // core's heap-free fmt, and the two images differ by about 1 KB.
 
-#include <zephyr/kernel.h>
-
 #include "statusbar/ieee/ieee.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+
+#include <zephyr/kernel.h>
 
 using namespace statusbar;
 
@@ -31,7 +31,7 @@ void dump(char const* label, std::span<uint8_t const> bytes)
     auto const consumed = ieee::load_unchecked(bytes, &frame);
 
     printk("%s:\n  dst ", label);
-    print_mac(bytes.data());      // dst MAC = bytes 0..5
+    print_mac(bytes.data());  // dst MAC = bytes 0..5
     printk("\n  src ");
     print_mac(bytes.data() + 6);  // src MAC = bytes 6..11
     bool const tagged = frame.vlan_tag.tpid.get() != 0;
@@ -39,9 +39,10 @@ void dump(char const* label, std::span<uint8_t const> bytes)
     if (tagged) {
         printk(" (id %u)", static_cast<unsigned>(frame.vlan_tag.tci.get() & 0x0FFF));
     }
-    printk("\n  ethertype 0x%04x  header %u bytes\n",
-           static_cast<unsigned>(static_cast<uint16_t>(frame.ethertype)),
-           static_cast<unsigned>(consumed));
+    printk(
+        "\n  ethertype 0x%04x  header %u bytes\n",
+        static_cast<unsigned>(static_cast<uint16_t>(frame.ethertype)),
+        static_cast<unsigned>(consumed));
 }
 
 }  // namespace
@@ -51,8 +52,7 @@ int main(void)
     printk("\n=== statusbar ieee_slim (no std::format) ===\n");
 
     std::array<uint8_t, 20> const untagged = {
-        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0xAA, 0xBB, 0xCC, 0xDD,
-        0xEE, 0xFF, 0x08, 0x00, 0x45, 0x00, 0x00, 0x14, 0x00, 0x00,
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x08, 0x00, 0x45, 0x00, 0x00, 0x14, 0x00, 0x00,
     };
     dump("untagged frame", untagged);
 

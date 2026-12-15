@@ -17,6 +17,28 @@ case "${1:-}" in
     *) echo "usage: $0 [--check]" >&2; exit 2 ;;
 esac
 
+# Pinned clang-format version, the same as core's reformat.sh pins:
+# clang-format changes its line breaking and alignment between versions, so
+# another version reformats files nobody touched. 19.1.7 matches the build
+# clang of core's trixie container.
+CLANG_FORMAT_VERSION=19.1.7
+CLANG_FORMAT="${CLANG_FORMAT:-clang-format}"
+
+if ! command -v "$CLANG_FORMAT" >/dev/null 2>&1; then
+    echo "error: '$CLANG_FORMAT' not found. Install the pinned formatter:" >&2
+    echo "    pipx install clang-format==$CLANG_FORMAT_VERSION" >&2
+    exit 1
+fi
+
+actual_cf_version=$("$CLANG_FORMAT" --version 2>/dev/null | sed -n 's/.*version \([0-9][0-9.]*\).*/\1/p')
+if [ "$actual_cf_version" != "$CLANG_FORMAT_VERSION" ] && [ "${CLANG_FORMAT_SKIP_VERSION_CHECK:-0}" != "1" ]; then
+    echo "error: clang-format $actual_cf_version found, but this repo pins $CLANG_FORMAT_VERSION." >&2
+    echo "Another version formats differently and changes files nobody touched." >&2
+    echo "Fix: pipx install clang-format==$CLANG_FORMAT_VERSION (or set CLANG_FORMAT=/path/to/clang-format)." >&2
+    echo "Override (not recommended): CLANG_FORMAT_SKIP_VERSION_CHECK=1 $0" >&2
+    exit 1
+fi
+
 if [ "$check_mode" -eq 1 ]; then
     clang_args="--dry-run --Werror"
     cmake_args="--check"
@@ -30,7 +52,7 @@ fi
 # C/C++ sources
 find examples \
     \( -name '*.cpp' -or -name '*.cppm' -or -name '*.hpp' -or -name '*.c' -or -name '*.h' \) \
-    -print0 | xargs -0 clang-format $clang_args
+    -print0 | xargs -0 "$CLANG_FORMAT" $clang_args
 
 # CMake files
 if command -v cmake-format >/dev/null 2>&1; then

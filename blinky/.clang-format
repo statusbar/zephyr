@@ -1,0 +1,3 @@
+# Bare-metal code formatted by hand: aligned MMIO register access, the
+# vector table and the start-up code. Formatting is left off here.
+DisableFormat: true

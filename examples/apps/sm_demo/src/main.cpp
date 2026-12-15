@@ -5,12 +5,12 @@
 // Zephyr. Mirrors the desktop sm_traffic_light example, but uses printk and an
 // explicit TimePoint (no Clock::now()), and skips the DOT generation tooling.
 
-#include <zephyr/kernel.h>
-
 #include "statusbar/sm/sm_core.hpp"
 
 #include <cstdint>
 #include <string_view>
+
+#include <zephyr/kernel.h>
 
 using namespace statusbar::sm;
 
@@ -43,9 +43,14 @@ struct TrafficLightDef
 using State = TrafficLightDef::State;
 using Event = TrafficLightDef::Event;
 
-void on_go_green(TrafficLightContext& /*ctx*/, TimePoint /*t*/) {}
-void on_go_yellow(TrafficLightContext& /*ctx*/, TimePoint /*t*/) {}
-void on_go_red(TrafficLightContext& ctx, TimePoint /*t*/) { ctx.cycle_count++; }
+void on_go_green(TrafficLightContext& /*ctx*/, TimePoint /*t*/)
+{}
+void on_go_yellow(TrafficLightContext& /*ctx*/, TimePoint /*t*/)
+{}
+void on_go_red(TrafficLightContext& ctx, TimePoint /*t*/)
+{
+    ctx.cycle_count++;
+}
 
 constexpr auto traffic_table = [] {
     using T = Transitions<TrafficLightDef>;
@@ -67,12 +72,16 @@ struct PrintObserver
         auto const os = StateNames::get(old_state);
         auto const ns = StateNames::get(new_state);
         auto const ev = EventNames::get(event);
-        printk("  %.*s --[%.*s]--> %.*s  (action: %.*s)\n",
-               static_cast<int>(os.size()), os.data(),
-               static_cast<int>(ev.size()), ev.data(),
-               static_cast<int>(ns.size()), ns.data(),
-               action.empty() ? 6 : static_cast<int>(action.size()),
-               action.empty() ? "(none)" : action.data());
+        printk(
+            "  %.*s --[%.*s]--> %.*s  (action: %.*s)\n",
+            static_cast<int>(os.size()),
+            os.data(),
+            static_cast<int>(ev.size()),
+            ev.data(),
+            static_cast<int>(ns.size()),
+            ns.data(),
+            action.empty() ? 6 : static_cast<int>(action.size()),
+            action.empty() ? "(none)" : action.data());
     }
 };
 

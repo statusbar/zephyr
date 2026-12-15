@@ -4,7 +4,6 @@
 /// The statusbar gPTP slave port on a packet socket: see app_gptp.hpp.
 
 #include "app_gptp.hpp"
-
 #include "statusbar/gptp/gptp_slave_port.hpp"
 #include "statusbar/net/net_rawnet.hpp"
 #include "statusbar/realtime/realtime_clock.hpp"

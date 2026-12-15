@@ -6,12 +6,12 @@
 // (ST-LINK VCP, /dev/ttyACM0). Output uses printk() rather than std::print to
 // avoid dragging in libstdc++ iostream/locale machinery.
 
-#include <zephyr/kernel.h>
-
 #include "statusbar/buffer/buffer.hpp"
 #include "statusbar/status/status.hpp"
 
 #include <cstdint>
+
+#include <zephyr/kernel.h>
 
 using namespace statusbar;
 
@@ -52,8 +52,8 @@ int main(void)
 
     // ---- buffer module: serialize / deserialize round-trip ----
     Header const original{.version = 1, .type = 0x42, .length = 128, .sequence = 1000};
-    printk("buffer: original  v=%u type=0x%02x len=%u seq=%u\n",
-           original.version, original.type, original.length, original.sequence);
+    printk(
+        "buffer: original  v=%u type=0x%02x len=%u seq=%u\n", original.version, original.type, original.length, original.sequence);
 
     auto serializer = make_serializer(
         serialize_field<uint8_t>([&] { return original.version; }),
@@ -79,11 +79,10 @@ int main(void)
         printk("buffer: deserialize FAILED\n");
         return 0;
     }
-    printk("buffer: parsed    v=%u type=0x%02x len=%u seq=%u\n",
-           parsed.version, parsed.type, parsed.length, parsed.sequence);
+    printk("buffer: parsed    v=%u type=0x%02x len=%u seq=%u\n", parsed.version, parsed.type, parsed.length, parsed.sequence);
 
-    bool const match = original.version == parsed.version && original.type == parsed.type &&
-                       original.length == parsed.length && original.sequence == parsed.sequence;
+    bool const match = original.version == parsed.version && original.type == parsed.type && original.length == parsed.length &&
+        original.sequence == parsed.sequence;
     printk("buffer: round-trip %s\n", match ? "OK" : "MISMATCH");
 
     printk("=== done ===\n");

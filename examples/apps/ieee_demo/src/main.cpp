@@ -5,12 +5,12 @@
 // Zephyr: parse a raw Ethernet frame and a VLAN-tagged frame, printing fields
 // over the VCP. The same EthernetFrame type is what raw L2 RX/TX will use.
 
-#include <zephyr/kernel.h>
-
 #include "statusbar/ieee/ieee.hpp"
 
 #include <array>
 #include <cstdint>
+
+#include <zephyr/kernel.h>
 
 using namespace statusbar;
 

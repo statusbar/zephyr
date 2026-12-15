@@ -15,7 +15,6 @@
 
 #include "app_gptp.hpp"
 #include "app_talker.hpp"
-
 #include "statusbar/atdecc/atdecc.hpp"
 #include "statusbar/avtp/avtp_maap_handler.hpp"
 #include "statusbar/itc/itc_stop_token.hpp"
@@ -195,8 +194,7 @@ void configure_streams(nanoavb::NanoAvbComponents& components, Eui64 const& enti
 {
     (void)components.configure_talker_stream(0, talker_stream_id(entity_id), Eui48{}, STREAM_VLAN);
     (void)components.mvrp_handler.register_vlan(STREAM_VLAN, now_point(now_ns));
-    components.msrp_handler.set_domain(
-        nanoavb::DomainInfo{.sr_class_id = 6, .sr_class_priority = 3, .sr_class_vid = STREAM_VLAN});
+    components.msrp_handler.set_domain(nanoavb::DomainInfo{.sr_class_id = 6, .sr_class_priority = 3, .sr_class_vid = STREAM_VLAN});
 }
 
 /// IEEE 1722-2025 B.3.6.1: the draw is seeded from the sum of the MAC
@@ -219,8 +217,7 @@ class TalkerAddress
     TalkerAddress(nanoavb::NanoAvbComponents& components, Eui64 const& entity_id) noexcept
         : components_{components}
         , stream_id_{talker_stream_id(entity_id)}
-    {
-    }
+    {}
 
     /// MAAP on @p reactor, probing from @p now_ns: the link is up from boot.
     /// False when its socket does not open; the talker then has no address.
@@ -244,7 +241,8 @@ class TalkerAddress
     {
         components_.acmp_talker.set_address_ready(
             [this](uint16_t /*stream_index*/) { return ready_ && components_.msrp_handler.talker_addresses_valid(); });
-        handler.set_on_acquired([this](Eui48 const& start, uint16_t /*count*/, int64_t const now_ns) { on_acquired(start, now_ns); });
+        handler.set_on_acquired(
+            [this](Eui48 const& start, uint16_t /*count*/, int64_t const now_ns) { on_acquired(start, now_ns); });
         handler.set_on_lost([this](Eui48 const& /*start*/, uint16_t /*count*/) { on_lost(); });
     }
 
@@ -284,7 +282,10 @@ class TalkerAddress
 /// The handlers on the reactor, then their callbacks: add_to_reactor() is
 /// what makes the handlers, so nothing can be wired to them before it.
 void wire(
-    net::MessageReactor& reactor, nanoavb::NanoAvbComponents& components, nanoavb::NanoAvbNetHandlers& handlers, Eui64 const& entity_id)
+    net::MessageReactor& reactor,
+    nanoavb::NanoAvbComponents& components,
+    nanoavb::NanoAvbNetHandlers& handlers,
+    Eui64 const& entity_id)
 {
     handlers.add_to_reactor(reactor);
     nanoavb::setup_nanoavb_callbacks(components, handlers);
