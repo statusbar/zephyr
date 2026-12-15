@@ -200,6 +200,20 @@ The Mac logged no fault. The two-input build lost up to 1,300 received
 frames in the same test, and its latest packet began about 137 µs after it
 was due.
 
+Then it ran for an hour with the Mac, read every five minutes:
+
+| | One hour |
+|---|---|
+| busy share | 736 to 737 per 1000 in all 12 readings |
+| packets made | 28,309,732; none late, the latest begun 52 µs after it was due |
+| a wake's work | mean 33 µs, most 92 µs |
+| received AAF frames | 8,000 a second; none lost, late or out of sequence |
+| the input | locked throughout, nothing muted |
+| gPTP | no clock step, no send stamp missed |
+| memory | the heap as it was at start; no pool block held at the end |
+| allocation guard | armed, no trip |
+| the Mac's log | no fault |
+
 **Open:** each time the Mac connects, about 1,050 of its first AAF frames
 are counted out of sequence and too early. Then the counts stop and the
 stream is clean. The cause is not known.
