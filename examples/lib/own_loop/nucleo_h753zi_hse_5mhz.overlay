@@ -1,0 +1,32 @@
+/* Copyright 2026 Jeff Koftinoff <jeff.koftinoff@statusbar.com> */
+/* SPDX-License-Identifier: MIT */
+
+/* The ST-LINK's clock output (MCO) set to HSE / 5: 5 MHz from the
+ * ST-LINK's 25 MHz crystal, in place of its default HSI / 2 = 8 MHz from an
+ * RC (docs/NUCLEO_H753ZI_CLOCK.md, option 1). Still an external clock into
+ * the MCU's HSE pin, so still hse-bypass, as the board file has it.
+ *
+ * Every clock after the PLLs stays as it was (RM0433 Rev 9, 8.7.12):
+ * - PLL1: 5 MHz / M 1 = 5 MHz in (PLL1RGE 4 to 8 MHz), x N 192 = 960 MHz
+ *   VCO (wide range, 192 to 960 MHz), / P 2 = 480 MHz SYSCLK, / Q 2 and
+ *   / R 2 = 480 MHz: as 8 MHz / 2 x 240 gave.
+ * - PLL2: 5 MHz / M 1 = 5 MHz in, x N 48 = 240 MHz VCO, / Q 3 = 80 MHz to
+ *   FDCAN, / P 2 and / R 2 = 120 MHz: as 8 MHz / 4 x 120 gave.
+ * - The rcc node's 480 MHz and its prescalers are the board file's: HCLK
+ *   240 MHz (PTP unit, MDIO divider, TIM16's counter for the LSE capture),
+ *   APB 120 MHz (the console's USART3), SysTick on the 480 MHz core clock.
+ */
+
+&clk_hse {
+	clock-frequency = <DT_FREQ_M(5)>;
+};
+
+&pll {
+	div-m = <1>;
+	mul-n = <192>;
+};
+
+&pll2 {
+	div-m = <1>;
+	mul-n = <48>;
+};
