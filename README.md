@@ -13,9 +13,8 @@ code. The target board is the NUCLEO-H753ZI (Cortex-M7).
   streams and MSRP declares them. It runs on our own MAC driver and
   loop (`examples/lib`), with no Zephyr networking, avb's gPTP port on the
   MAC's stamps, and the board's clock corrected by its watch crystal. It
-  takes about 525 KB of flash and 293 KB of RAM, the entity's room and a
-  32 KB heap included. It needs avb changes that are not yet in avb's main
-  branch.
+  takes about 525 KB of flash and 294 KB of RAM, the entity's room and a
+  32 KB heap included. It needs core, audio and avb 4.1.0.
 - `examples/apps/nanoavb_entity` is the minimal AVB entity, with one
   talker and one listener, on Zephyr's network stack. With logging
   compiled out it takes about 309 KB of flash and 116 KB of RAM, plus a

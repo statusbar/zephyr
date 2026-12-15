@@ -33,7 +33,7 @@ This note records each problem we hit, what caused it, what we changed, and
 why we chose that change. The plan that follows from it is
 [OWN_ETHERNET_PLAN.md](OWN_ETHERNET_PLAN.md).
 
-The app needs core and avb changes that are not yet in their main branches.
+The app needs core, audio and avb 4.1.0.
 Like everything in this repository it is experimental and has no CI.
 
 ## What was decided before the port
