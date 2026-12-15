@@ -8,6 +8,7 @@
  *   entity cpu      the share of the time since the last time not idle
  *   entity memory   the entity's memory map, its room, and the heap
  *   entity mix      the input mix: each AAF input's counts, and the clips
+ * A bench build adds its own (entity_bench_shell.c).
  * Thread stacks: Zephyr's own `kernel thread stacks`.
  */
 

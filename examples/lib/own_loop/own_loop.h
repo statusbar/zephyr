@@ -17,11 +17,13 @@
 extern "C" {
 #endif
 
-/* A histogram: bins of `step_ns`, the last holding all longer. One bin
- * keeps the count, the least, the most and the mean, and no median.
+/* A histogram: bins of `step_ns`, the last holding all longer. A bench
+ * build (OWN_LOOP_BENCH, own_loop.cmake) keeps 1,024 of them, for a median;
+ * any other keeps one, about 4 KB less each, and its spread is the count,
+ * the least, the most and the mean.
  */
 #ifndef APP_HIST_BINS
-#    define APP_HIST_BINS 1
+#    define APP_HIST_BINS 1024
 #endif
 
 struct app_hist
@@ -111,6 +113,21 @@ struct app_alloc_caught
 };
 bool app_alloc_guard_caught(uint32_t index, struct app_alloc_caught* out);
 bool app_alloc_guard_counting(void);
+
+/* The bench's PC sampler (pc_sampler.cpp): start (cleared), stop, the
+ * samples taken and those outside the program text, each thread's name
+ * and samples by index (NULL past the last), and the fullest 32-octet
+ * bucket of program text, taken out so the next call gives the next.
+ */
+void app_pcs_start(void);
+/* As app_pcs_start(), but a sample whose PC is in [from, to) counts its
+ * stacked LR, the caller of a leaf function there, and others count nothing.
+ */
+void app_pcs_start_callers(uint32_t from, uint32_t to);
+void app_pcs_stop(void);
+void app_pcs_totals(uint32_t* total, uint32_t* outside);
+char const* app_pcs_thread(uint32_t index, uint32_t* samples);
+bool app_pcs_take_top(uint32_t* address, uint32_t* samples);
 
 /* For the bench: the loop steps the PTP clock by @p delta_ns at its next
  * chance, as if gPTP had asked. gPTP steps it back when it sees the offset.

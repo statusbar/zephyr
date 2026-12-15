@@ -50,6 +50,8 @@ target_compile_definitions(
           APP_SERVO_PPM_LIMIT=${APP_SERVO_PPM_LIMIT})
 
 target_include_directories(app PRIVATE ${STATUSBAR_CORE} ${STATUSBAR_AVB})
+# This app is the driver's bench: the loop's bench instruments are on.
+option(OWN_LOOP_BENCH "the bench's PC sampler and full histograms" ON)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../lib/own_loop/own_loop.cmake)
 
 # Core's platform choices for Zephyr, less the networking ones: this app has no

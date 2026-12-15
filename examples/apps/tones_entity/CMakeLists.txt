@@ -78,6 +78,14 @@ target_compile_definitions(
   app
   PRIVATE APP_PHY_LATENCY_NS=${APP_PHY_LATENCY_NS} APP_PTP_HZ=${APP_PTP_HZ}U
           APP_SERVO_PPM_LIMIT=${APP_SERVO_PPM_LIMIT})
+# APP_BENCH: the bench's instruments. ON adds the loop's (OWN_LOOP_BENCH: the PC
+# sampler and full histograms) and the entity's: the received and sent streams'
+# watchers, the timeline and the cut (src/steps.cpp), the tones timed alone
+# (src/tone_bench.cpp), and their commands (src/entity_bench_shell.c). OFF, the
+# default, keeps none of them (src/steps_none.cpp stands in for the watchers)
+# and nothing the entity needs to run.
+option(APP_BENCH "the bench's instruments" OFF)
+set(OWN_LOOP_BENCH ${APP_BENCH})
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../lib/own_loop/own_loop.cmake)
 
 # Frames from the loop: set before the preset, whose Zephyr choices are for an
@@ -139,7 +147,6 @@ target_sources(
           src/control.cpp
           src/media.cpp
           src/room.cpp
-          src/steps_none.cpp
           ${model_cpp}
           ${platform_sources}
           ${avb_platform_sources}
@@ -212,4 +219,12 @@ add_modules(${audio} ${audio_modules})
 
 if(CONFIG_SHELL)
   target_sources(app PRIVATE src/entity_shell.c)
+endif()
+if(APP_BENCH)
+  target_sources(app PRIVATE src/steps.cpp src/tone_bench.cpp)
+  if(CONFIG_SHELL)
+    target_sources(app PRIVATE src/entity_bench_shell.c)
+  endif()
+else()
+  target_sources(app PRIVATE src/steps_none.cpp)
 endif()

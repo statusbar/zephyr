@@ -30,12 +30,29 @@ else()
   set(own_loop_alloc_count 0)
 endif()
 
-# OWN_LOOP_RX_STAMPS: which received frames the MAC stamps. ptp, the default,
-# stamps gPTP's event messages only, the stamps gPTP uses, so any other frame
-# takes one receive descriptor instead of two and the ring holds twice as many;
-# all stamps every frame, for a bench that times streams.
+# OWN_LOOP_BENCH: the bench's instruments. ON compiles the PC sampler
+# (pc_sampler.cpp, 112 KB of DTCM, and `eth pcs`) and keeps 1,024 bins in each
+# histogram, for a median; OFF, the default, leaves the sampler out and keeps
+# one bin, so a histogram is its count, least, most and mean, about 4 KB less
+# each. An app that has its own bench option sets this from it.
+option(OWN_LOOP_BENCH "the bench's PC sampler and full histograms" OFF)
+if(OWN_LOOP_BENCH)
+  set(own_loop_hist_bins 1024)
+else()
+  set(own_loop_hist_bins 1)
+endif()
+
+# OWN_LOOP_RX_STAMPS: which received frames the MAC stamps. ptp, the default
+# outside the bench, stamps gPTP's event messages only, the stamps gPTP uses,
+# so any other frame takes one receive descriptor instead of two and the ring
+# holds twice as many; all stamps every frame, for a bench that times streams.
+if(OWN_LOOP_BENCH)
+  set(own_loop_rx_stamps_default all)
+else()
+  set(own_loop_rx_stamps_default ptp)
+endif()
 set(OWN_LOOP_RX_STAMPS
-    ptp
+    ${own_loop_rx_stamps_default}
     CACHE STRING "the received frames the MAC stamps: ptp or all")
 set_property(CACHE OWN_LOOP_RX_STAMPS PROPERTY STRINGS ptp all)
 if(OWN_LOOP_RX_STAMPS STREQUAL "all")
@@ -45,7 +62,8 @@ else()
 endif()
 
 target_compile_definitions(
-  app PRIVATE OWN_LOOP_RX_STAMPS_ALL=${own_loop_rx_stamps_all}
+  app PRIVATE APP_HIST_BINS=${own_loop_hist_bins}
+              OWN_LOOP_RX_STAMPS_ALL=${own_loop_rx_stamps_all}
               OWN_LOOP_ALLOC_GUARD_COUNT=${own_loop_alloc_count}
               OWN_LOOP_LSE_FEED_FORWARD=${OWN_LOOP_LSE_FEED_FORWARD}
               OWN_LOOP_LOG_ENTRIES=${OWN_LOOP_LOG_ENTRIES})
@@ -68,6 +86,12 @@ target_sources(
           ${STATUSBAR_CORE}/statusbar/mem/mem_pools.cpp)
 if(CONFIG_SHELL)
   target_sources(app PRIVATE ${own_loop_dir}/own_loop_shell.c)
+endif()
+if(OWN_LOOP_BENCH)
+  target_sources(app PRIVATE ${own_loop_dir}/pc_sampler.cpp)
+  if(CONFIG_SHELL)
+    target_sources(app PRIVATE ${own_loop_dir}/own_loop_pcs_shell.c)
+  endif()
 endif()
 
 # The allocation guard (alloc_guard.hpp) stands in for the C library's

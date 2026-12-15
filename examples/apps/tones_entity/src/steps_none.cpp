@@ -1,9 +1,9 @@
 // Copyright 2026 Jeff Koftinoff <jeff.koftinoff@statusbar.com>
 // SPDX-License-Identifier: MIT
 
-/// The bench's watchers (steps.hpp) as this build has them: each is told
-/// what a bench would tell it and keeps nothing, so their tables take no
-/// RAM and their work no time.
+/// The bench's watchers (steps.hpp) in a build without the bench (APP_BENCH
+/// OFF, CMakeLists.txt): each is told what it is told in a bench build and
+/// keeps nothing, so their tables take no RAM and their work no time.
 
 #include "steps.hpp"
 
