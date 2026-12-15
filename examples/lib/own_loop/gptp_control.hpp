@@ -82,6 +82,8 @@ class GptpControl
     explicit GptpControl(GptpSettings const& settings);
 
     void start(statusbar::sm::TimePoint now);
+    /// @p frame to the port; its block is adopted and given back here, so
+    /// every frame taken from gptp_in comes here.
     void take(GptpFrame const& frame, statusbar::sm::TimePoint now);
     void tick(statusbar::sm::TimePoint now);
     [[nodiscard]] auto next_deadline() const noexcept -> statusbar::sm::TimePoint;
@@ -107,7 +109,9 @@ class GptpControl
     void step_if_live(int64_t ns) const;
     void slew_if_live(double ppb) const;
     [[nodiscard]] auto send(std::span<uint8_t const> payload) -> statusbar::gptp::TxResult;
-    [[nodiscard]] auto frame_of(std::span<uint8_t const> payload, bool stamp) -> ControlFrame;
+    /// @p payload behind gPTP's Ethernet header, in a block of the control
+    /// pools; empty when none is free.
+    [[nodiscard]] auto frame_of(std::span<uint8_t const> payload) const -> statusbar::mem::PoolBlock;
 
     GptpSettings settings_;
     uint32_t tag_{0};

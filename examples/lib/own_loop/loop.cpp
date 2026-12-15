@@ -13,10 +13,13 @@
 #include "statusbar/ieee/ieee_base.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <iterator>
 #include <optional>
+#include <span>
+#include <utility>
 
 namespace own {
 
@@ -30,6 +33,15 @@ static_assert(
 
 /// Frames taken in one wake, at most.
 constexpr uint32_t RX_PER_WAKE = 8;
+/// The receive ring is behind when this many descriptors are filled and
+/// not taken: half the ring.
+constexpr uint32_t RX_HIGH_WATER = H7_MAC_RX_DESCRIPTORS / 2;
+/// Frames taken in a wake that found the ring behind, at most: a whole
+/// ring, so one such wake catches up and no wake runs unbounded.
+constexpr uint32_t RX_PER_BEHIND_WAKE = H7_MAC_RX_DESCRIPTORS;
+/// The last slots of control_in, kept for the frames that are never shed:
+/// MSRP, MVRP and MAAP, and any stream frame the stream hook passed on.
+constexpr uint32_t CONTROL_IN_KEPT = 2;
 /// The driver reads the PHY every this many wakes (100 ms).
 constexpr uint32_t PHY_EVERY = 2'000;
 /// A stream frame went out this recently: the loop is streaming, and the
@@ -39,7 +51,29 @@ constexpr int64_t STREAMING_NS = 1'000'000;
 constexpr uint32_t CONTROL_PER_IDLE_WAKE = 4;
 
 constexpr uint16_t GPTP_ETHERTYPE = 0x88F7;
+constexpr uint16_t AVTP_ETHERTYPE = 0x22F0;
+constexpr uint16_t MSRP_ETHERTYPE = 0x22EA;
+constexpr uint16_t MVRP_ETHERTYPE = 0x88F5;
 constexpr size_t ETHERNET_HEADER = 14;
+/// AVTP's subtypes (IEEE 1722-2016 Table 6): the stream subtypes are the
+/// ones below 0x80; then ADP, AECP, ACMP and MAAP.
+constexpr uint8_t LAST_STREAM_SUBTYPE = 0x7F;
+constexpr uint8_t ADP_SUBTYPE = 0xFA;
+constexpr uint8_t AECP_SUBTYPE = 0xFB;
+constexpr uint8_t ACMP_SUBTYPE = 0xFC;
+constexpr uint8_t MAAP_SUBTYPE = 0xFE;
+
+/// What a frame for the control thread is, for shedding: kept frames are
+/// never shed; the rest may be when the loop is behind.
+enum class Kind : uint8_t
+{
+    adp,
+    aecp,
+    acmp,
+    other,
+    kept,
+};
+constexpr size_t SHED_KINDS = 4;
 
 K_SEM_DEFINE(wake, 0, 1);
 K_THREAD_STACK_DEFINE(loop_stack, 8192);
@@ -66,10 +100,53 @@ struct Stats
     std::atomic<uint32_t> other_frames{0};
     std::atomic<uint32_t> control_dropped{0};
     std::atomic<uint32_t> control_sent{0};
+    /// Frames shed, by Kind, without a copy: the ring was behind or
+    /// control_in was down to its kept slots.
+    std::array<std::atomic<uint32_t>, SHED_KINDS> shed{};
+    /// Kept frames dropped all the same: control_in was full, or no block
+    /// of the control pools was free.
+    std::atomic<uint32_t> kept_dropped{0};
+    /// Frames for the control thread that found no block free.
+    std::atomic<uint32_t> no_block{0};
+    /// Wakes that found the receive ring behind.
+    std::atomic<uint32_t> behind_wakes{0};
 };
 Stats stats;
 
 LoopQueues queues;
+
+/// The control frames' blocks, by size class, from the frames seen on the
+/// wire: ADP 82 octets, ACMP 70, MAAP, MVRP and AECP commands 60 to 64,
+/// MSRP 64 to 122, so most fit 128; the AECP counters notification (174)
+/// and most READ_DESCRIPTOR replies (60 to 190) fit 256; the largest
+/// descriptors (354, 494) and any AECP frame (at most 550) fit 640; and a
+/// bridge's MSRP may pack a whole frame. A class that is full spills into
+/// the next one up. Together they hold at once what the two control
+/// queues and the owned interface's contexts can (8 + 8 + 16). The 640
+/// class has 6 because a flood of AECP commands filled all of 4.
+///
+/// The blocks are in H7_MAC_DMA_MEMORY, so a frame to send goes to the
+/// DMA from its block (h7::Mac::send_held()); their bitmaps are in .bss.
+/// Each block starts on a 32-octet line.
+using statusbar::mem::PoolClass;
+constexpr size_t BLOCK_ALIGN = 32;
+template <size_t Count>
+using Bitmap = std::array<std::atomic<uint32_t>, PoolClass::words_for(Count)>;
+alignas(BLOCK_ALIGN) std::array<uint8_t, size_t{128} * 24> small_blocks H7_MAC_DMA_MEMORY;
+alignas(BLOCK_ALIGN) std::array<uint8_t, size_t{256} * 8> medium_blocks H7_MAC_DMA_MEMORY;
+alignas(BLOCK_ALIGN) std::array<uint8_t, size_t{640} * 6> large_blocks H7_MAC_DMA_MEMORY;
+constexpr size_t FULL_STRIDE = (FRAME_OCTETS + BLOCK_ALIGN - 1) / BLOCK_ALIGN * BLOCK_ALIGN;
+alignas(BLOCK_ALIGN) std::array<uint8_t, FULL_STRIDE * 4> full_blocks H7_MAC_DMA_MEMORY;
+Bitmap<24> small_used{};
+Bitmap<8> medium_used{};
+Bitmap<6> large_used{};
+Bitmap<4> full_used{};
+PoolClass small_class{small_blocks, 128, BLOCK_ALIGN, small_used};
+PoolClass medium_class{medium_blocks, 256, BLOCK_ALIGN, medium_used};
+PoolClass large_class{large_blocks, 640, BLOCK_ALIGN, large_used};
+PoolClass full_class{full_blocks, FRAME_OCTETS, BLOCK_ALIGN, full_used};
+std::array<PoolClass*, 4> const frame_classes{&small_class, &medium_class, &large_class, &full_class};
+statusbar::mem::Pools frame_pools{frame_classes};
 
 /// The wake in parts (probe.hpp), in the order the loop runs them.
 OWN_PROBE_PLACE Probe wake_probe{"loop wake", 960};
@@ -100,6 +177,8 @@ struct State
     int64_t last_stream_uptime_ns{INT64_MIN / 2};
     bool stream_sent{false};
     bool woke_control{false};
+    /// This wake found the receive ring behind (RX_HIGH_WATER).
+    bool rx_behind{false};
     /// The rate gPTP last asked for, before the LSE's correction.
     double commanded_rate{1.0};
     /// The steps of the PTP clock applied so far: the media step holds its
@@ -117,28 +196,112 @@ State state;
     return static_cast<uint16_t>(type);
 }
 
-[[nodiscard]] auto gptp_frame_of(h7::ReceivedFrame const& frame) -> GptpFrame
-{
-    auto const payload = frame.octets.subspan(ETHERNET_HEADER);
-    GptpFrame g{.payload = {}, .length = 0, .stamped = frame.stamp_ns.has_value(), .stamp_ns = frame.stamp_ns.value_or(0)};
-    g.length = static_cast<uint16_t>(std::min(payload.size(), g.payload.size()));
-    std::ranges::copy(payload.first(g.length), g.payload.begin());
-    lse_totals(g.lse_ticks, g.lse_cycles);
-    return g;
-}
-
 void publish_or_count(bool const published)
 {
     count(published ? stats.control_sent : stats.control_dropped);
     state.woke_control = state.woke_control || published;
 }
 
-[[nodiscard]] auto control_frame_of(h7::ReceivedFrame const& frame) -> ControlFrame
+/// The first FRAME_OCTETS of @p octets copied into a block of the control
+/// pools, the one copy a frame gets on its way to the control thread:
+/// empty when none is free.
+[[nodiscard]] auto block_of(std::span<uint8_t const> const octets) -> statusbar::mem::PoolBlock
 {
-    ControlFrame c{};
-    c.length = static_cast<uint16_t>(std::min(frame.octets.size(), c.octets.size()));
-    std::ranges::copy(frame.octets.first(c.length), c.octets.begin());
-    return c;
+    auto const kept = octets.first(std::min(octets.size(), FRAME_OCTETS));
+    auto block = statusbar::mem::PoolBlock::allocate(frame_pools, kept.size());
+    if (block) {
+        std::ranges::copy(kept, block.bytes().begin());
+    } else {
+        count(stats.no_block);
+    }
+    return block;
+}
+
+/// @p frame's payload copied into a block and handed to gptp_in with its
+/// stamp, or counted dropped. Nothing is copied when gptp_in is full.
+void to_gptp(h7::ReceivedFrame const& frame)
+{
+    bool published = false;
+    if (queues.gptp_in.can_publish()) {  // this thread is its only producer
+        auto const payload = frame.octets.subspan(ETHERNET_HEADER);
+        auto block = block_of(payload);
+        GptpFrame g{
+            .block = block.bytes().data(),
+            .length = static_cast<uint16_t>(std::min(payload.size(), FRAME_OCTETS)),
+            .stamped = frame.stamp_ns.has_value(),
+            .stamp_ns = frame.stamp_ns.value_or(0)};
+        lse_totals(g.lse_ticks, g.lse_cycles);
+        published = block && queues.gptp_in.try_publish(g);
+        if (published) {
+            (void)block.let_go();  // the control thread adopts it
+        }
+    }
+    publish_or_count(published);
+}
+
+[[nodiscard]] auto avtp_kind(uint8_t const subtype) -> Kind
+{
+    switch (subtype) {
+        case ADP_SUBTYPE:
+            return Kind::adp;
+        case AECP_SUBTYPE:
+            return Kind::aecp;
+        case ACMP_SUBTYPE:
+            return Kind::acmp;
+        case MAAP_SUBTYPE:
+            return Kind::kept;
+        default:
+            return subtype <= LAST_STREAM_SUBTYPE ? Kind::kept : Kind::other;
+    }
+}
+
+/// The kind of a frame longer than its Ethernet header.
+[[nodiscard]] auto kind_of(std::span<uint8_t const> const octets) -> Kind
+{
+    uint16_t const type = ethertype_of(octets);
+    if (type == AVTP_ETHERTYPE) {
+        return avtp_kind(octets[ETHERNET_HEADER]);
+    }
+    return type == MSRP_ETHERTYPE || type == MVRP_ETHERTYPE ? Kind::kept : Kind::other;
+}
+
+/// How many frames control_in holds: the loop's puts less the control
+/// thread's takes.
+[[nodiscard]] auto control_in_held() -> uint32_t
+{
+    return queues.control_in_put.load(std::memory_order_relaxed) - queues.control_in_taken.load(std::memory_order_acquire);
+}
+
+/// Whether a frame of @p kind is shed rather than copied: never a kept
+/// one; another when the ring is behind or control_in is down to the slots
+/// kept for kept frames.
+[[nodiscard]] auto shed(Kind const kind) -> bool
+{
+    if (kind == Kind::kept) {
+        return false;
+    }
+    return state.rx_behind || control_in_held() >= CONTROL_QUEUE - CONTROL_IN_KEPT;
+}
+
+/// @p frame, of @p kind, copied into a block and the block handed to
+/// control_in, or counted dropped. Nothing is copied when control_in is full.
+void publish(h7::ReceivedFrame const& frame, Kind const kind)
+{
+    bool published = false;
+    if (queues.control_in.can_publish()) {  // this thread is its only producer
+        auto block = block_of(frame.octets);
+        auto const length = static_cast<uint16_t>(std::min(frame.octets.size(), FRAME_OCTETS));
+        published = block &&
+            queues.control_in.try_publish(ControlFrame{.block = block.bytes().data(), .length = length, .stamp = false, .tag = 0});
+        if (published) {
+            (void)block.let_go();  // the control thread adopts it
+        }
+    }
+    if (published) {
+        queues.control_in_put.fetch_add(1, std::memory_order_release);
+    }
+    count(stats.kept_dropped, !published && kind == Kind::kept ? 1U : 0U);
+    publish_or_count(published);
 }
 
 void to_control(h7::ReceivedFrame const& frame)
@@ -147,7 +310,12 @@ void to_control(h7::ReceivedFrame const& frame)
         count(stats.other_frames);
         return;
     }
-    publish_or_count(queues.control_in.try_publish(control_frame_of(frame)));
+    Kind const kind = kind_of(frame.octets);
+    if (shed(kind)) {
+        count(stats.shed[static_cast<size_t>(kind)]);
+        return;
+    }
+    publish(frame, kind);
 }
 
 void on_frame(h7::ReceivedFrame const& frame)
@@ -158,7 +326,7 @@ void on_frame(h7::ReceivedFrame const& frame)
     }
     if (ethertype_of(frame.octets) == GPTP_ETHERTYPE) {
         if (!pdelay_take(*state.mac, frame, state.uptime_ns)) {
-            publish_or_count(queues.gptp_in.try_publish(gptp_frame_of(frame)));
+            to_gptp(frame);
         }
         return;
     }
@@ -171,6 +339,11 @@ void on_frame(h7::ReceivedFrame const& frame)
 
 void on_sent(h7::SentFrame const& sent)
 {
+    if (sent.held != nullptr) {
+        // A control frame's block, sent or lost: adopted, and given back
+        // to the pools as the handle goes.
+        (void)statusbar::mem::PoolBlock::adopt(frame_pools, sent.held);
+    }
     if (sent.tag == PDELAY_RESP_TAG || sent.tag == PDELAY_FOLLOW_UP_TAG) {
         pdelay_sent(sent);
         return;
@@ -181,9 +354,29 @@ void on_sent(h7::SentFrame const& sent)
         }
         return;
     }
+    // Only a frame that asked for its stamp hands one back: the control
+    // thread drains the queue only while it waits for a stamp, so every
+    // other frame's entry would fill it, and the stamp it waits for would
+    // find no room.
+    if ((sent.tag & STAMP_TAG) == 0) {
+        return;
+    }
     if (queues.stamps.try_publish(
             SentStamp{.tag = sent.tag, .ok = sent.stamp_ns.has_value(), .stamp_ns = sent.stamp_ns.value_or(0)})) {
         k_sem_give(&queues.stamp_wake);
+    }
+}
+
+/// @p frame sent from its block, not copied: the driver holds the block
+/// until reclaim gives it back to on_sent(). A refusal is counted by the
+/// driver, and the block goes back here.
+void send_held(ControlFrame const& frame)
+{
+    auto block = statusbar::mem::PoolBlock::adopt(frame_pools, frame.block);
+    auto const octets = block.bytes().first(std::min<size_t>(frame.length, block.bytes().size()));
+    uint32_t const tag = (frame.tag & TAG_BITS) | CONTROL_TAG | (frame.stamp ? STAMP_TAG : 0U);
+    if (state.mac->send_held(octets, tag, frame.stamp)) {
+        (void)block.let_go();  // on_sent() adopts it
     }
 }
 
@@ -202,8 +395,8 @@ void control_step()
         if (!frame) {
             return;
         }
-        auto const octets = std::span{frame->octets}.first(frame->length);
-        (void)state.mac->send(octets, frame->tag | CONTROL_TAG, frame->stamp);  // a refusal is counted by the driver
+        queues.control_out_taken.fetch_add(1, std::memory_order_release);
+        send_held(*frame);
     }
 }
 
@@ -227,8 +420,8 @@ void apply_command(ClockCommand const& command)
         pdelay_note_clock_change(state.mac->now_ns(), 1.0, command.step_ns);
         return;
     }
-    state.commanded_rate = command.rate;
-    set_rate(lse_rate_for(command.rate));
+    state.commanded_rate = command.rate();
+    set_rate(lse_rate_for(command.rate()));
 }
 
 /// The shell's step first, else the control thread's next command.
@@ -236,7 +429,7 @@ void apply_command(ClockCommand const& command)
 {
     int64_t const step_ns = bench_step_ns.exchange(0, std::memory_order_relaxed);
     if (step_ns != 0) {
-        return ClockCommand{.step = true, .step_ns = step_ns, .rate = 1.0};
+        return ClockCommand{.step = true, .step_ns = step_ns, .rate_less_1 = 0.0};
     }
     return queues.clock.try_consume();
 }
@@ -304,7 +497,10 @@ void reclaim_step()
 void receive_step()
 {
     ProbeScope const scope{receive_probe};
-    (void)state.mac->receive(on_frame, RX_PER_WAKE);  // each frame is handled in on_frame
+    state.rx_behind = state.mac->rx_backlog_at_least(RX_HIGH_WATER);
+    count(stats.behind_wakes, state.rx_behind ? 1U : 0U);
+    uint32_t const most = state.rx_behind ? RX_PER_BEHIND_WAKE : RX_PER_WAKE;
+    (void)state.mac->receive(on_frame, most);  // each frame is handled in on_frame
 }
 
 /// The bench's forced overload (`eth burn`): this wake made as long as asked.
@@ -381,11 +577,36 @@ void start_thread()
     k_timer_start(&loop_timer, K_USEC(WAKE_US), K_USEC(WAKE_US));
 }
 
+/// One more frame in control_out, and the most it held just after one was put.
+void note_control_out_put()
+{
+    ++queues.control_out_put;
+    uint32_t const held = queues.control_out_put - queues.control_out_taken.load(std::memory_order_acquire);
+    queues.control_out_most = std::max(queues.control_out_most, held);
+}
+
 }  // namespace
 
 auto loop_queues() -> LoopQueues&
 {
     return queues;
+}
+
+auto control_pools() -> statusbar::mem::Pools&
+{
+    return frame_pools;
+}
+
+auto queue_control_out(statusbar::mem::PoolBlock&& block, uint16_t const length, bool const stamp, uint32_t const tag) -> bool
+{
+    statusbar::mem::PoolBlock frame = std::move(block);  // given back here when it is not queued
+    bool const queued = frame && length <= frame.bytes().size() &&
+        queues.control_out.try_publish(ControlFrame{.block = frame.bytes().data(), .length = length, .stamp = stamp, .tag = tag});
+    if (queued) {
+        (void)frame.let_go();  // the loop adopts it
+        note_control_out_put();
+    }
+    return queued;
 }
 
 auto loop_mac() -> h7::Mac&
@@ -476,11 +697,23 @@ void get_faults(h7::MacCounters const& c, app_mac_stats& out)
     out.mtl_overflow = get(c.mtl_overflow);
 }
 
+void get_shed(app_mac_stats& out)
+{
+    out.shed_adp = get(own::stats.shed[static_cast<size_t>(own::Kind::adp)]);
+    out.shed_aecp = get(own::stats.shed[static_cast<size_t>(own::Kind::aecp)]);
+    out.shed_acmp = get(own::stats.shed[static_cast<size_t>(own::Kind::acmp)]);
+    out.shed_other = get(own::stats.shed[static_cast<size_t>(own::Kind::other)]);
+    out.kept_dropped = get(own::stats.kept_dropped);
+    out.behind_wakes = get(own::stats.behind_wakes);
+}
+
 void get_loop(app_mac_stats& out)
 {
     out.other_frames = get(own::stats.other_frames);
     out.control_dropped = get(own::stats.control_dropped);
     out.control_sent = get(own::stats.control_sent);
+    out.no_block = get(own::stats.no_block);
+    get_shed(out);
 }
 
 void get_link(h7::Mac const& mac, app_mac_stats& out)

@@ -45,6 +45,7 @@ struct app_mac_stats
     uint32_t tx_frames, tx_ring_full, tx_errors, tx_ring_peak;
     uint32_t bus_errors, resets, link_ups, link_downs, mtl_missed, mtl_overflow;
     uint32_t other_frames, control_dropped, control_sent;
+    uint32_t shed_adp, shed_aecp, shed_acmp, shed_other, kept_dropped, behind_wakes, no_block;
     bool link_up, full_duplex;
     uint16_t mbps;
     uint8_t address[6];

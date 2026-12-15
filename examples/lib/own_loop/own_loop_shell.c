@@ -108,6 +108,16 @@ static int cmd_mac(const struct shell* sh, size_t argc, char** argv)
     shell_print(
         sh, "faults: bus-errors %u resets %u mtl-missed %u mtl-overflow %u", s.bus_errors, s.resets, s.mtl_missed, s.mtl_overflow);
     shell_print(sh, "to the control thread: queued %u dropped %u", s.control_sent, s.control_dropped);
+    shell_print(
+        sh,
+        "shed: adp %u aecp %u acmp %u other %u; kept dropped %u; wakes behind %u; no block %u",
+        s.shed_adp,
+        s.shed_aecp,
+        s.shed_acmp,
+        s.shed_other,
+        s.kept_dropped,
+        s.behind_wakes,
+        s.no_block);
     return 0;
 }
 

@@ -17,6 +17,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <zephyr/devicetree.h>
+#include <zephyr/linker/devicetree_regions.h>
+#include <zephyr/toolchain.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -29,6 +33,15 @@ extern "C" {
 
 /* One buffer per descriptor, each room for a tagged 1522-octet frame. */
 #define H7_MAC_BUFFER_BYTES 1536
+
+/* Places a variable where the MAC's DMA can read it and the CPU's writes
+ * reach it with no cache maintenance: SRAM1 (0x30000000, 128 KB), which
+ * the DMA reaches through the D2 AHB bus matrix (RM0433 2.1) and the
+ * app's overlay makes a non-cacheable MPU region (ATTR_MPU_RAM_NOCACHE).
+ * For a buffer the sender gives Mac::send_held(). The section is NOLOAD:
+ * nothing there is zeroed or set at start.
+ */
+#define H7_MAC_DMA_MEMORY Z_GENERIC_SECTION(LINKER_DT_NODE_REGION_NAME(DT_NODELABEL(sram1)))
 
 struct h7_mac_descriptor
 {

@@ -127,9 +127,9 @@ struct SyncLse
 };
 SyncLse sync_lse{};
 
-void note_sync_lse(GptpFrame const& frame)
+void note_sync_lse(GptpFrame const& frame, std::span<uint8_t const> const payload)
 {
-    if (frame.length > 0 && (frame.payload[0] & 0x0FU) == gptp::MESSAGE_TYPE_SYNC) {
+    if (!payload.empty() && (payload[0] & 0x0FU) == gptp::MESSAGE_TYPE_SYNC) {
         sync_lse = SyncLse{.ticks = frame.lse_ticks, .cycles = frame.lse_cycles};
     }
 }
@@ -148,7 +148,7 @@ void note_anchor(int64_t const local_ns, int64_t const master_ns)
 [[nodiscard]] auto find_stamp(uint32_t const tag) -> std::optional<gptp::TxResult>
 {
     while (auto const stamp = loop_queues().stamps.try_consume()) {
-        if ((stamp->tag & ~CONTROL_TAG) == tag) {
+        if ((stamp->tag & TAG_BITS) == tag) {
             return gptp::TxResult{.ok = stamp->ok, .tx_timestamp_ns = stamp->stamp_ns};
         }
     }
@@ -223,9 +223,12 @@ void GptpControl::start(sm::TimePoint const now)
 void GptpControl::take(GptpFrame const& frame, sm::TimePoint const now)
 {
     count(shared.frames);
-    note_sync_lse(frame);
+    // Read where the loop put it; the block goes back when this returns.
+    auto const block = statusbar::mem::PoolBlock::adopt(control_pools(), frame.block);
+    auto const payload = std::span<uint8_t const>{block.bytes()}.first(std::min<size_t>(frame.length, block.bytes().size()));
+    note_sync_lse(frame, payload);
     if (port_) {
-        port_->receive_frame(std::span{frame.payload}.first(frame.length), frame.stamped ? frame.stamp_ns : 0, now);
+        port_->receive_frame(payload, frame.stamped ? frame.stamp_ns : 0, now);
     }
 }
 
@@ -265,8 +268,8 @@ void GptpControl::set_clock(int64_t const local_ns, int64_t const master_ns)
     double const ratio =
         static_cast<double>(master_ns - calibration_.first_master) / static_cast<double>(local_ns - *calibration_.first_local);
     shared.base_rate.store(ratio, std::memory_order_relaxed);
-    ask_clock(ClockCommand{.step = false, .step_ns = 0, .rate = ratio});
-    ask_clock(ClockCommand{.step = true, .step_ns = master_ns - local_ns, .rate = ratio});
+    ask_clock(ClockCommand{.step = false, .step_ns = 0, .rate_less_1 = ratio - 1.0});
+    ask_clock(ClockCommand{.step = true, .step_ns = master_ns - local_ns, .rate_less_1 = ratio - 1.0});
     shared.calibrated.store(true, std::memory_order_relaxed);
     calibration_.done = true;
 }
@@ -315,7 +318,7 @@ void GptpControl::step_if_live(int64_t const ns) const
 {
     if (live_) {
         count(shared.steps);
-        ask_clock(ClockCommand{.step = true, .step_ns = ns, .rate = 1.0});
+        ask_clock(ClockCommand{.step = true, .step_ns = ns, .rate_less_1 = 0.0});
     }
 }
 
@@ -323,31 +326,36 @@ void GptpControl::slew_if_live(double const ppb) const
 {
     double const rate = shared.base_rate.load(std::memory_order_relaxed) * (1.0 + (ppb * 1e-9));
     if (live_) {
-        ask_clock(ClockCommand{.step = false, .step_ns = 0, .rate = rate});
+        ask_clock(ClockCommand{.step = false, .step_ns = 0, .rate_less_1 = rate - 1.0});
     }
 }
 
 // ------------------------------------------------------------ sending
 
-auto GptpControl::frame_of(std::span<uint8_t const> const payload, bool const stamp) -> ControlFrame
+auto GptpControl::frame_of(std::span<uint8_t const> const payload) const -> statusbar::mem::PoolBlock
 {
     GptpEthernetHeader const header{
         .destination = ieee::protocols::GPTP_MULTICAST_MAC, .source = settings_.address, .ethertype = gptp::GPTP_ETHERTYPE};
-    ControlFrame f{.octets = {}, .length = static_cast<uint16_t>(sizeof(header) + payload.size()), .stamp = stamp, .tag = ++tag_};
-    std::ranges::copy(std::bit_cast<std::array<uint8_t, sizeof(header)>>(header), f.octets.begin());
-    std::ranges::copy(payload.first(std::min(payload.size(), f.octets.size() - sizeof(header))), f.octets.begin() + sizeof(header));
-    return f;
+    auto block = statusbar::mem::PoolBlock::allocate(control_pools(), sizeof(header) + payload.size());
+    if (block) {
+        auto const octets = block.bytes();
+        std::ranges::copy(std::bit_cast<std::array<uint8_t, sizeof(header)>>(header), octets.begin());
+        std::ranges::copy(payload, octets.begin() + sizeof(header));
+    }
+    return block;
 }
 
 auto GptpControl::send(std::span<uint8_t const> const payload) -> gptp::TxResult
 {
     bool const event = !payload.empty() && (payload[0] & 0x0FU) < gptp::MESSAGE_TYPE_FOLLOW_UP;
-    auto const frame = frame_of(payload, event);
-    if (!loop_queues().control_out.try_publish(frame)) {
+    auto const length = static_cast<uint16_t>(sizeof(GptpEthernetHeader) + payload.size());
+    tag_ = (tag_ + 1) & TAG_BITS;
+    uint32_t const tag = tag_;
+    if (!queue_control_out(frame_of(payload), length, event, tag)) {
         count(shared.sends_refused);
         return gptp::TxResult{};
     }
-    return event ? wait_stamp(frame.tag) : gptp::TxResult{.ok = true, .tx_timestamp_ns = 0};
+    return event ? wait_stamp(tag) : gptp::TxResult{.ok = true, .tx_timestamp_ns = 0};
 }
 
 // ------------------------------------------------------------ the entity's facts

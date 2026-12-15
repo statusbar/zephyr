@@ -79,7 +79,10 @@ struct SentFrame
     uint32_t tag{0};
     /// The send stamp in PTP clock ns, at the wire, when one was asked for.
     std::optional<int64_t> stamp_ns;
+    /// Not sent: the MAC gave an error, or a reset after a bus error lost it.
     bool error{false};
+    /// The buffer given to send_held(), the sender's again; none for send().
+    uint8_t* held{nullptr};
 };
 
 struct LinkState
@@ -156,9 +159,16 @@ class Mac
     /// Refused, and counted, when the ring is full. @p stamp asks for a
     /// send stamp, which reclaim() gives with @p tag.
     [[nodiscard]] auto send(std::span<uint8_t const> frame, uint32_t tag, bool stamp) noexcept -> Status;
+    /// Hands @p frame to the DMA where it is, not copied. It must be in
+    /// memory the DMA reads and the CPU does not cache (H7_MAC_DMA_MEMORY),
+    /// and is the driver's until reclaim() gives it back in SentFrame::held,
+    /// sent or lost. Refused, and counted, as send() is; then it stays the
+    /// sender's.
+    [[nodiscard]] auto send_held(std::span<uint8_t> frame, uint32_t tag, bool stamp) noexcept -> Status;
 
     /// Gives each frame the MAC has finished with to @p on_sent(SentFrame
-    /// const&), oldest first; returns how many.
+    /// const&), oldest first; returns how many. Those a reset lost come
+    /// first, each with its error set.
     template <typename OnSent>
     auto reclaim(OnSent&& on_sent) noexcept -> uint32_t
     {
@@ -266,9 +276,14 @@ class Mac
     void finish_receive() noexcept;
     void rearm(uint32_t index) noexcept;
 
-    void give_tx(uint32_t length, uint32_t tag, bool stamp) noexcept;
-    void advance_tx(uint32_t tag, bool stamp) noexcept;
+    [[nodiscard]] auto can_send(size_t length) noexcept -> Status;
+    void give_tx(uint8_t const* buffer, uint32_t length, bool stamp) noexcept;
+    void advance_tx(uint32_t tag, bool stamp, uint8_t* held) noexcept;
     [[nodiscard]] auto take_sent() noexcept -> std::optional<SentFrame>;
+    [[nodiscard]] auto take_finished() noexcept -> std::optional<SentFrame>;
+    void retire_oldest() noexcept;
+    [[nodiscard]] auto take_lost() noexcept -> SentFrame;
+    void keep_lost() noexcept;
     [[nodiscard]] auto sent_at(uint32_t index, uint32_t word3) const noexcept -> SentFrame;
 
     void configure() noexcept;
@@ -313,8 +328,19 @@ class Mac
     uint32_t tx_next_{0};
     uint32_t tx_oldest_{0};
     uint32_t tx_in_flight_{0};
-    std::array<uint32_t, H7_MAC_TX_DESCRIPTORS> tx_tags_{};
-    std::array<bool, H7_MAC_TX_DESCRIPTORS> tx_stamped_{};
+    /// What each send gave, by its slot: the held buffer is none for send().
+    struct TxSlot
+    {
+        uint32_t tag{0};
+        bool stamped{false};
+        uint8_t* held{nullptr};
+    };
+    std::array<TxSlot, H7_MAC_TX_DESCRIPTORS> tx_slots_{};
+    /// The frames in flight when a reset after a bus error lost them, for
+    /// reclaim() to give back: the oldest at tx_lost_taken_.
+    std::array<SentFrame, H7_MAC_TX_DESCRIPTORS> tx_lost_{};
+    uint32_t tx_lost_count_{0};
+    uint32_t tx_lost_taken_{0};
 
     std::array<uint32_t, 2> hash_{};
 

@@ -64,7 +64,8 @@ target_sources(
           ${own_loop_dir}/probe.cpp
           ${own_loop_dir}/alloc_guard.cpp
           ${lse_capture_dir}/lse_capture.cpp
-          ${STATUSBAR_CORE}/statusbar/realtime/realtime_rate_reference.cpp)
+          ${STATUSBAR_CORE}/statusbar/realtime/realtime_rate_reference.cpp
+          ${STATUSBAR_CORE}/statusbar/mem/mem_pools.cpp)
 if(CONFIG_SHELL)
   target_sources(app PRIVATE ${own_loop_dir}/own_loop_shell.c)
 endif()
