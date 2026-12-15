@@ -36,6 +36,7 @@
 #include "media.hpp"
 #include "room.hpp"
 #include "statusbar/avb_entity/avb_entity_tones.hpp"
+#include "statusbar/avb_entity/avb_entity_version.hpp"
 
 #include <algorithm>
 #include <array>
@@ -73,10 +74,12 @@ h7::Mac mac;
     return Eui64{m[0], m[1], m[2], 0xFF, 0xFE, m[3], m[4], m[5]};
 }
 
-/// Who the entity is, on which interface, and its model, read in flash.
+/// Who the entity is, its firmware version, on which interface, and its
+/// model, read in flash.
 void set_identity(AvbEntityAudioIOConfig& config, Eui48 const& mac)
 {
     config.entity_id = entity_id_of(mac);
+    config.firmware_version = avb_entity::build_version;
     config.interface_mac = mac;
     config.interface_name.clear();  // the one interface, the loop's
     config.descriptor_storage_view = std::span<uint8_t const>{app::model_blob_bytes, app::model_blob_size};

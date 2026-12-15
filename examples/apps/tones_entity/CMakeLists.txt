@@ -112,14 +112,15 @@ target_compile_definitions(
   app PRIVATE STATUSBAR_MAX_ENTITY_STREAMS=${STATUSBAR_MAX_ENTITY_STREAMS}
               STATUSBAR_MAX_AVB_INTERFACES=${STATUSBAR_MAX_AVB_INTERFACES})
 
-# The firmware version the entity's model carries: avb's own, as its
-# CMakeLists.txt has it, unless the command line names another.
+# The firmware version a controller reads: avb's own, as its CMakeLists.txt has
+# it, unless the command line names another. The model is compiled with it, and
+# the entity answers with it whatever its model says (avb_entity_version.hpp).
 file(STRINGS ${STATUSBAR_AVB}/CMakeLists.txt avb_version_line
      REGEX "set\\(STATUSBAR_AVB_VERSION [0-9]+\\.[0-9]+\\.[0-9]+\\)")
 string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" avb_version "${avb_version_line}")
 set(APP_FIRMWARE_VERSION
     ""
-    CACHE STRING "the model's firmware version; empty for avb's version")
+    CACHE STRING "the firmware version; empty for avb's version")
 set(firmware_version ${APP_FIRMWARE_VERSION})
 if(NOT firmware_version)
   set(firmware_version ${avb_version})
@@ -128,11 +129,13 @@ if(NOT firmware_version)
   message(FATAL_ERROR "no version in ${STATUSBAR_AVB}/CMakeLists.txt: "
                       "name one with -DAPP_FIRMWARE_VERSION=x.y.z")
 endif()
+target_compile_definitions(app
+                           PRIVATE STATUSBAR_AVB_VERSION="${firmware_version}")
 
 # The model, linked into flash: one of avb's examples/*.json, compiled here, or
-# a compiled model named by APP_MODEL_BIN, which is taken as it is, its version
-# with it. The default is avb's 48 kHz tones model with one AAF input. With two
-# AAF inputs (audio-tones-aaf-48k) the board has 4 % of its CPU left; at 96 kHz
+# a compiled model named by APP_MODEL_BIN, which is taken as it is. The default
+# is avb's 48 kHz tones model with one AAF input. With two AAF inputs
+# (audio-tones-aaf-48k) the board has 4 % of its CPU left; at 96 kHz
 # (audio-tones-aaf) each packet holds twice the samples.
 set(APP_MODEL_JSON
     ${STATUSBAR_AVB}/examples/audio-tones-aaf-48k-mac.json

@@ -173,8 +173,8 @@ version a controller reads; `-DAPP_FIRMWARE_VERSION=x.y.z` names another.
 - avb's `examples/audio-tones-aaf.json` is the 96 kHz model, with twice the
   samples in each packet.
 
-`-DAPP_MODEL_BIN=<model.bin>` serves a compiled model as it is, with the
-version it was compiled with.
+`-DAPP_MODEL_BIN=<model.bin>` serves a compiled model in place of a JSON one.
+The firmware version a controller reads is the build's there too.
 
 ### nanoavb_entity
 
