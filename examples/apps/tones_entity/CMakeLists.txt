@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 #
 # The tones entity on Zephyr: the statusbar kit's AvbEntityTones, made from the
-# audio-tones-aaf-48k model, which is linked into flash and read in place.
+# audio-tones-aaf-48k-mac model, which is linked into flash and read in place.
 # Zephyr has no networking here: the MAC is driven by the loop of lib/own_loop,
 # and the entity's frames come and go through it (core's STATUSBAR_RAWNET=owner
 # and STATUSBAR_ETHERNET_PORTS=driver).
@@ -32,7 +32,8 @@ set(STATUSBAR_AUDIO
     "${default_audio}"
     CACHE PATH "statusbar audio checkout")
 
-# The board's sizes: one AVB interface, the model's five streams.
+# The board's sizes: one AVB interface, and the streams of a model: the default
+# one has four, avb's audio-tones-aaf-48k (APP_MODEL_BIN) five.
 set(STATUSBAR_MAX_AVB_INTERFACES
     1
     CACHE STRING "AVB interfaces")
@@ -111,19 +112,21 @@ target_compile_definitions(
   app PRIVATE STATUSBAR_MAX_ENTITY_STREAMS=${STATUSBAR_MAX_ENTITY_STREAMS}
               STATUSBAR_MAX_AVB_INTERFACES=${STATUSBAR_MAX_AVB_INTERFACES})
 
-# The model, linked into flash: avb's 48 kHz tones model as its tests hold it,
-# or another compiled model named on the command line. 48 kHz is the default
-# because the board mixes two AAF inputs at that rate with 4 % of its CPU left;
-# at 96 kHz (entity_audio_tones_aaf.bin) each packet holds twice the samples.
+# The model, linked into flash: avb's 48 kHz tones model with one AAF input, as
+# its tests hold it, or another compiled model named on the command line. With
+# two AAF inputs (entity_audio_tones_aaf_48k.bin) the board has 4 % of its CPU
+# left; at 96 kHz (entity_audio_tones_aaf.bin) each packet holds twice the
+# samples.
 set(APP_MODEL_BIN
-    ${STATUSBAR_AVB}/statusbar/avb_entity/testdata/entity_audio_tones_aaf_48k.bin
+    ${STATUSBAR_AVB}/statusbar/avb_entity/testdata/entity_audio_tones_aaf_48k_mac.bin
     CACHE FILEPATH "the compiled entity model the board serves")
 set(model_bin ${APP_MODEL_BIN})
 
 # The entity's room in RAM (src/room.hpp): what its memory map shows it holding
-# on this board, and a margin.
+# on this board, and a margin. The default model takes 183,472 bytes; avb's
+# audio-tones-aaf-48k, with two AAF inputs, takes 212,528 and needs 229376 here.
 set(APP_ENTITY_ROOM_BYTES
-    229376
+    196608
     CACHE STRING "bytes of RAM the entity is made in")
 target_compile_definitions(
   app PRIVATE APP_ENTITY_ROOM_BYTES=${APP_ENTITY_ROOM_BYTES})

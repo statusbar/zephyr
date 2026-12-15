@@ -3,16 +3,16 @@
 
 /// The kit's tones entity on the NUCLEO-H753ZI: AvbEntityTones, made from a
 /// tones model linked into flash and read there, with the configuration of
-/// the Raspberry Pi 5's audio-tones-aaf kind where it applies to a board: a
-/// Milan device under the milan13-shared-acquire profile, each talker stream
-/// sent only while a listener is there, VLAN 2 at class A. Its gPTP is
+/// the Raspberry Pi 5's audio-tones-aaf kind where it applies to a board: the
+/// milan13-shared-acquire profile, each talker stream sent only while a
+/// listener is there, VLAN 2 at class A. Its gPTP is
 /// avb's GptpSlavePort on the MAC's stamps, a slave only.
 ///
 /// Its AAF output carries a sine on each channel, as the model's tone
 /// controls set them, on a media clock that is gPTP time, or the rate a CRF
 /// input recovers when a controller selects it. It has no codec. What its
-/// two AAF inputs (stream inputs 0 and 1) receive is added to those tones
-/// (avb's InputMix): each input channel to the output channel of its number,
+/// AAF input (stream input 0) receives is added to those tones, and so is a
+/// second one's when the model has it (avb's InputMix): each input channel to the output channel of its number,
 /// 1 ms after it was presented, while the input's talker is on the same
 /// media clock, and the sum clamped to full scale. An input on another clock
 /// drifts out of lock and is muted and counted. With no input connected the
